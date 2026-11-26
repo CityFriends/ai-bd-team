@@ -4,7 +4,12 @@
  * All tests use synthetic events, mocked dependencies, and no live services.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { loadPilotConfig, checkPilotAccess, type HRPilotConfig } from '../slack/hr-pilot-access.js';
+import {
+  loadPilotConfig,
+  checkPilotAccess,
+  checkDMPilotAccess,
+  type HRPilotConfig,
+} from '../slack/hr-pilot-access.js';
 import {
   handleMessage,
   registerMessageHandler,
@@ -34,6 +39,7 @@ let eventCounter = 0;
 const savedPilotEnabled = process.env.HR_PILOT_ENABLED;
 const savedPilotUsers = process.env.HR_PILOT_USER_IDS;
 const savedPilotChannel = process.env.HR_PILOT_CHANNEL_ID;
+const savedPilotDmEnabled = process.env.HR_PILOT_DM_ENABLED;
 const savedAI = process.env.HR_AI_ENABLED;
 const savedLLM = process.env.HR_LLM_ENABLED;
 
@@ -49,6 +55,7 @@ afterEach(() => {
     HR_PILOT_ENABLED: savedPilotEnabled,
     HR_PILOT_USER_IDS: savedPilotUsers,
     HR_PILOT_CHANNEL_ID: savedPilotChannel,
+    HR_PILOT_DM_ENABLED: savedPilotDmEnabled,
     HR_AI_ENABLED: savedAI,
     HR_LLM_ENABLED: savedLLM,
   });
@@ -142,11 +149,21 @@ function pilotEnabled(): HRPilotConfig {
     enabled: true,
     approvedUserIds: new Set([APPROVED_USER]),
     approvedChannelId: APPROVED_CHANNEL,
+    dmEnabled: false,
   };
 }
 
 function pilotDisabled(): HRPilotConfig {
-  return { enabled: false, approvedUserIds: new Set(), approvedChannelId: null };
+  return { enabled: false, approvedUserIds: new Set(), approvedChannelId: null, dmEnabled: false };
+}
+
+function pilotEnabledWithDM(): HRPilotConfig {
+  return {
+    enabled: true,
+    approvedUserIds: new Set([APPROVED_USER]),
+    approvedChannelId: APPROVED_CHANNEL,
+    dmEnabled: true,
+  };
 }
 
 function makeInput(overrides: Partial<HandleMessageInput>): HandleMessageInput {
@@ -269,6 +286,100 @@ describe('checkPilotAccess', () => {
     expect(checkPilotAccess(pilotEnabled(), APPROVED_USER, APPROVED_CHANNEL, 'group').allowed).toBe(
       true
     );
+  });
+});
+
+describe('checkDMPilotAccess', () => {
+  it('denies when pilot disabled', () => {
+    const result = checkDMPilotAccess(pilotDisabled(), APPROVED_USER, 'im');
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toBe('pilot_disabled');
+  });
+
+  it('denies when DM access is not enabled', () => {
+    const result = checkDMPilotAccess(pilotEnabled(), APPROVED_USER, 'im');
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toBe('dm_not_enabled');
+  });
+
+  it('denies unapproved user', () => {
+    const result = checkDMPilotAccess(pilotEnabledWithDM(), UNAPPROVED_USER, 'im');
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toBe('user_not_approved');
+  });
+
+  it('denies non-DM channel type', () => {
+    const result = checkDMPilotAccess(pilotEnabledWithDM(), APPROVED_USER, 'group');
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toBe('not_private_channel');
+  });
+
+  it('denies group DM (mpim) channel type', () => {
+    const result = checkDMPilotAccess(pilotEnabledWithDM(), APPROVED_USER, 'mpim');
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toBe('not_private_channel');
+  });
+
+  it('denies public channel', () => {
+    const result = checkDMPilotAccess(pilotEnabledWithDM(), APPROVED_USER, 'channel');
+    expect(result.allowed).toBe(false);
+    expect(result.reason).toBe('not_private_channel');
+  });
+
+  it('allows approved user in DM with dmEnabled=true', () => {
+    const result = checkDMPilotAccess(pilotEnabledWithDM(), APPROVED_USER, 'im');
+    expect(result.allowed).toBe(true);
+    expect(result.reason).toBe('allowed');
+  });
+});
+
+describe('loadPilotConfig with dmEnabled', () => {
+  it('enables DM when HR_PILOT_DM_ENABLED=true', () => {
+    setEnv({
+      HR_PILOT_ENABLED: 'true',
+      HR_PILOT_USER_IDS: APPROVED_USER,
+      HR_PILOT_CHANNEL_ID: APPROVED_CHANNEL,
+      HR_PILOT_DM_ENABLED: 'true',
+    });
+    const config = loadPilotConfig();
+    expect(config.enabled).toBe(true);
+    expect(config.dmEnabled).toBe(true);
+  });
+
+  it('defaults dmEnabled to false when not set', () => {
+    setEnv({
+      HR_PILOT_ENABLED: 'true',
+      HR_PILOT_USER_IDS: APPROVED_USER,
+      HR_PILOT_CHANNEL_ID: APPROVED_CHANNEL,
+      HR_PILOT_DM_ENABLED: undefined,
+    });
+    const config = loadPilotConfig();
+    expect(config.enabled).toBe(true);
+    expect(config.dmEnabled).toBe(false);
+  });
+
+  it('enables pilot with DM-only (no channel) when dmEnabled=true', () => {
+    setEnv({
+      HR_PILOT_ENABLED: 'true',
+      HR_PILOT_USER_IDS: APPROVED_USER,
+      HR_PILOT_CHANNEL_ID: '',
+      HR_PILOT_DM_ENABLED: 'true',
+    });
+    const config = loadPilotConfig();
+    expect(config.enabled).toBe(true);
+    expect(config.dmEnabled).toBe(true);
+    expect(config.approvedChannelId).toBeNull();
+  });
+
+  it('disables pilot when no channel and dmEnabled=false', () => {
+    setEnv({
+      HR_PILOT_ENABLED: 'true',
+      HR_PILOT_USER_IDS: APPROVED_USER,
+      HR_PILOT_CHANNEL_ID: '',
+      HR_PILOT_DM_ENABLED: 'false',
+    });
+    const config = loadPilotConfig();
+    expect(config.enabled).toBe(false);
   });
 });
 
@@ -659,6 +770,149 @@ describe('handleMessage — DM path', () => {
       reply,
     });
     expect(reply).not.toHaveBeenCalled();
+  });
+});
+
+// ============================================================
+// DM Pilot AI Pipeline
+// ============================================================
+
+describe('handleMessage — DM pilot AI pipeline', () => {
+  beforeEach(() => {
+    setEnv({ HR_AI_ENABLED: 'true', HR_LLM_ENABLED: 'true' });
+  });
+
+  it('DM pilot enabled → runs AI pipeline', async () => {
+    const post = mockPost('dm-ack-1');
+    const update = mockUpdate();
+    const reply = mockReply();
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: 'D_DM_CHAN',
+      channelType: 'im',
+      text: 'What is the PTO policy?',
+      eventTs: `dm-pilot-${++eventCounter}-${Date.now()}`,
+      auth: mockAuth(),
+      post,
+      update,
+      reply,
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    // Should have posted ack and updated with answer (like pilot channel)
+    expect(post).toHaveBeenCalledOnce();
+    expect(post.calls[0][1]).toBe(PROCESSING_INDICATOR_TEXT);
+    expect(update).toHaveBeenCalledOnce();
+    expect(update.calls[0][2]).toContain('PTO is 15 days.');
+  });
+
+  it('DM pilot disabled → placeholder message', async () => {
+    const reply = mockReply();
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: 'D_DM_CHAN',
+      channelType: 'im',
+      text: 'What is the PTO policy?',
+      eventTs: `dm-nopilot-${++eventCounter}-${Date.now()}`,
+      auth: mockAuth(),
+      reply,
+      pilotConfig: pilotEnabled(), // dmEnabled=false
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    // Should show placeholder, not AI answer
+    expect(reply).toHaveBeenCalledOnce();
+    expect(reply.calls[0][1]).toContain('FFTC HR assistant');
+    expect(reply.calls[0][1]).not.toContain('PTO is 15 days.');
+  });
+
+  it('DM pilot user not approved → placeholder message', async () => {
+    const reply = mockReply();
+    await handleMessage({
+      userId: UNAPPROVED_USER,
+      channelId: 'D_DM_CHAN',
+      channelType: 'im',
+      text: 'What is the PTO policy?',
+      eventTs: `dm-unauth-${++eventCounter}-${Date.now()}`,
+      auth: mockAuth(),
+      reply,
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    // Should show placeholder, not AI answer
+    expect(reply).toHaveBeenCalledOnce();
+    expect(reply.calls[0][1]).toContain('FFTC HR assistant');
+  });
+
+  it('DM pilot renders with DM-specific follow-up hint', async () => {
+    const post = mockPost('dm-hint-1');
+    const update = mockUpdate();
+    const reply = mockReply();
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: 'D_DM_CHAN',
+      channelType: 'im',
+      text: 'What is the PTO policy?',
+      eventTs: `dm-hint-${++eventCounter}-${Date.now()}`,
+      auth: mockAuth(),
+      post,
+      update,
+      reply,
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    expect(update).toHaveBeenCalledOnce();
+    const blocks = update.calls[0][3];
+    const blockJson = JSON.stringify(blocks);
+    expect(blockJson).toContain('send another message');
+    expect(blockJson).not.toContain('Reply in this thread');
+  });
+
+  it('DM AI gates disabled → placeholder message', async () => {
+    setEnv({ HR_AI_ENABLED: 'false', HR_LLM_ENABLED: 'true' });
+    const reply = mockReply();
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: 'D_DM_CHAN',
+      channelType: 'im',
+      text: 'What is the PTO policy?',
+      eventTs: `dm-noai-${++eventCounter}-${Date.now()}`,
+      auth: mockAuth(),
+      reply,
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    // AI disabled, should show placeholder
+    expect(reply).toHaveBeenCalledOnce();
+    expect(reply.calls[0][1]).toContain('FFTC HR assistant');
+  });
+
+  it('DM empty text → no reply', async () => {
+    const reply = mockReply();
+    const post = mockPost();
+    const update = mockUpdate();
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: 'D_DM_CHAN',
+      channelType: 'im',
+      text: '',
+      eventTs: `dm-empty-${++eventCounter}-${Date.now()}`,
+      auth: mockAuth(),
+      reply,
+      post,
+      update,
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    // Empty text, no processing
+    expect(post).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    // Note: reply is NOT called for empty text in DM pilot path
   });
 });
 
@@ -1131,11 +1385,13 @@ describe('handleMessage — processing indicator', () => {
 
   it('legacy path works without post/update (backward compat)', async () => {
     const reply = mockReply();
-    await handleMessage(makeInput({
-      reply,
-      post: undefined,
-      update: undefined,
-    }));
+    await handleMessage(
+      makeInput({
+        reply,
+        post: undefined,
+        update: undefined,
+      })
+    );
     expect(reply).toHaveBeenCalled();
     expect(reply.calls[0][1]).toContain('PTO is 15 days.');
   });

@@ -24,7 +24,7 @@ import type { App } from '@slack/bolt';
 import type { KnownBlock } from '@slack/types';
 import type { HRAuthProvider } from '../auth/hr-auth.js';
 import type { HRReaderPool } from '../database/hr-client.js';
-import { checkPilotAccess, type HRPilotConfig } from './hr-pilot-access.js';
+import { checkPilotAccess, checkDMPilotAccess, type HRPilotConfig } from './hr-pilot-access.js';
 import { executeHRPipeline, type HRPipelineConfig } from '../llm/hr-answer-pipeline.js';
 import { formatPipelineResultForSlack } from './hr-slack-formatter.js';
 import { renderPipelineResultAsBlocks } from './hr-block-kit-renderer.js';
@@ -441,7 +441,7 @@ export async function handleMessage(input: HandleMessageInput): Promise<void> {
     return;
   }
 
-  // ── DM Path (existing behavior) ─────────────────────────
+  // ── DM Path ─────────────────────────────────────────────
   if (channelType !== 'im') return;
 
   const isKnown = await auth.isKnownEmployee(userId);
@@ -453,7 +453,134 @@ export async function handleMessage(input: HandleMessageInput): Promise<void> {
     return;
   }
 
-  // Placeholder — AI pipeline is only available through the approved pilot channel.
+  // ── DM Pilot Access Check ─────────────────────────────────
+  // When DM pilot is enabled and user is approved, run the AI pipeline.
+  // Otherwise, show the placeholder message.
+  if (
+    pilotConfig &&
+    pipelineConfig &&
+    process.env.HR_AI_ENABLED?.toLowerCase() === 'true' &&
+    process.env.HR_LLM_ENABLED?.toLowerCase() === 'true'
+  ) {
+    const dmPilotCheck = checkDMPilotAccess(pilotConfig, userId, channelType);
+    if (dmPilotCheck.allowed) {
+      if (!text.trim()) return;
+
+      // ── Keyword Search Path (DM) ─────────────────────────────
+      const searchQuery = extractSearchQuery(text);
+      if (searchQuery && input.readerPool) {
+        const searchStart = Date.now();
+        try {
+          const searchResult = await searchHRKnowledge(input.readerPool.pool, userId, searchQuery);
+          const responseText = formatSearchResultsForSlack(searchResult);
+          await reply(channelId, responseText);
+
+          if (!isSearchError(searchResult)) {
+            // eslint-disable-next-line no-console
+            console.log(
+              `[HR Search DM] query="${searchQuery}" results=${searchResult.resultCount} time=${Date.now() - searchStart}ms`
+            );
+          }
+        } catch (err) {
+          const errorMessage = err instanceof Error ? err.message : String(err);
+          // eslint-disable-next-line no-console
+          console.error('[HR Search DM] Unexpected error:', errorMessage);
+          await reply(channelId, '❌ Search encountered an unexpected error. Please try again.');
+        }
+        return;
+      }
+
+      const t0 = Date.now();
+      const correlationId = generateCorrelationId();
+
+      // ── Post processing indicator ─────────────────────────
+      let ackTs: string | undefined;
+      if (post) {
+        try {
+          const ackResult = await post(channelId, PROCESSING_INDICATOR_TEXT);
+          ackTs = ackResult.ts;
+        } catch {
+          // Acknowledgement failed — continue without it.
+        }
+      }
+
+      const tAck = Date.now();
+
+      try {
+        // Run pipeline and name lookup concurrently
+        const [result, employeeName] = await Promise.all([
+          executeHRPipeline(pipelineConfig, text, userId, { correlationId }),
+          getEmployeeName
+            ? getEmployeeName(userId).catch(() => null as string | null)
+            : Promise.resolve(null as string | null),
+        ]);
+
+        const tPipeline = Date.now();
+
+        // Render as Block Kit with DM-specific hint
+        const payload = renderPipelineResultAsBlocks(result, {
+          employeeName,
+          messageText: text,
+          isDM: true,
+        });
+
+        // ── Deliver final answer ──────────────────────────
+        let deliveryOutcome:
+          | 'update_blocks'
+          | 'update_plain'
+          | 'reply_blocks'
+          | 'reply_plain'
+          | 'update_failed' = 'update_failed';
+        if (ackTs && update) {
+          try {
+            await update(channelId, ackTs, payload.text, payload.blocks);
+            deliveryOutcome = 'update_blocks';
+          } catch {
+            try {
+              await update(channelId, ackTs, formatPipelineResultForSlack(result));
+              deliveryOutcome = 'update_plain';
+            } catch {
+              deliveryOutcome = 'update_failed';
+            }
+          }
+        } else {
+          try {
+            await reply(channelId, payload.text, payload.blocks);
+            deliveryOutcome = 'reply_blocks';
+          } catch {
+            await reply(channelId, formatPipelineResultForSlack(result));
+            deliveryOutcome = 'reply_plain';
+          }
+        }
+
+        const tDone = Date.now();
+        // eslint-disable-next-line no-console
+        console.log(
+          `[HR Pipeline DM] cid=${correlationId} ack=${tAck - t0}ms pipeline=${tPipeline - tAck}ms total=${tDone - t0}ms` +
+            ` outcome=${result.ok ? 'success' : result.code} delivery=${deliveryOutcome}`
+        );
+      } catch (err) {
+        const errorMsg =
+          'I encountered an issue processing your question. Please try again later or contact your HR team.';
+        // eslint-disable-next-line no-console
+        console.error(
+          `[HR Pipeline DM] cid=${correlationId} EXCEPTION stage=outer error=${err instanceof Error ? err.message.slice(0, 100) : 'unknown'}`
+        );
+        try {
+          if (ackTs && update) {
+            await update(channelId, ackTs, errorMsg);
+          } else {
+            await reply(channelId, errorMsg);
+          }
+        } catch {
+          // Cannot safely send anything
+        }
+      }
+      return;
+    }
+  }
+
+  // ── Placeholder (DM pilot not enabled or user not approved) ───
   // Raw retrieval chunks are never sent to employee DMs.
   const isAdmin = auth.isAdmin(userId);
   if (isAdmin) {

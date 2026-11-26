@@ -335,6 +335,8 @@ export interface RenderOptions {
   employeeName?: string | null;
   /** Original message text from the employee (used for greeting detection). */
   messageText?: string;
+  /** True if this is a direct message (changes follow-up hint). */
+  isDM?: boolean;
 }
 
 /**
@@ -347,7 +349,7 @@ export function renderAnswerAsBlocks(
   result: HRAnswerResult & { ok: true },
   options: RenderOptions = {}
 ): BlockKitPayload {
-  const { employeeName = null, messageText = '' } = options;
+  const { employeeName = null, messageText = '', isDM = false } = options;
   const { text: answerText, citations } = result.answer;
 
   // Detect topic for header emoji (question text → citation titles → answer text)
@@ -398,11 +400,10 @@ export function renderAnswerAsBlocks(
   // 6. Follow-up hint (only for grounded answers with citations)
   //    Abstentions have empty citations and should not show this hint.
   if (uniqueSources.length > 0) {
-    blocks.push(
-      contextBlock(
-        '💬 _Have a follow-up question? Reply in this thread to continue the conversation._'
-      )
-    );
+    const followUpHint = isDM
+      ? '💬 _Have a follow-up question? Just send another message._'
+      : '💬 _Have a follow-up question? Reply in this thread to continue the conversation._';
+    blocks.push(contextBlock(followUpHint));
   }
 
   // 7. Build plain-text fallback

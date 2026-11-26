@@ -638,4 +638,40 @@ describe('renderAnswerAsBlocks — follow-up hint', () => {
     // The follow-up hint should be the last block
     expect(lastContextIndex).toBe(payload.blocks.length - 1);
   });
+
+  it('uses DM-specific hint when isDM=true', () => {
+    const result = makeResult('You get 20 PTO days per year.', [
+      { chunkId: 'a', sourceUrl: 'https://notion.so/pto', title: 'PTO Policy' },
+    ]);
+    const payload = renderAnswerAsBlocks(result, { isDM: true });
+    const contextTexts = payload.blocks
+      .filter(
+        (b): b is { type: 'context'; elements: Array<{ text: string }> } => b.type === 'context'
+      )
+      .map((b) =>
+        'elements' in b ? b.elements.map((e) => ('text' in e ? e.text : '')).join('') : ''
+      );
+
+    // DM should have different hint text
+    expect(contextTexts.some((t) => t.includes('send another message'))).toBe(true);
+    expect(contextTexts.some((t) => t.includes('Reply in this thread'))).toBe(false);
+  });
+
+  it('uses thread hint when isDM=false (default)', () => {
+    const result = makeResult('You get 20 PTO days per year.', [
+      { chunkId: 'a', sourceUrl: 'https://notion.so/pto', title: 'PTO Policy' },
+    ]);
+    const payload = renderAnswerAsBlocks(result, { isDM: false });
+    const contextTexts = payload.blocks
+      .filter(
+        (b): b is { type: 'context'; elements: Array<{ text: string }> } => b.type === 'context'
+      )
+      .map((b) =>
+        'elements' in b ? b.elements.map((e) => ('text' in e ? e.text : '')).join('') : ''
+      );
+
+    // Non-DM should have thread hint
+    expect(contextTexts.some((t) => t.includes('Reply in this thread'))).toBe(true);
+    expect(contextTexts.some((t) => t.includes('send another message'))).toBe(false);
+  });
 });

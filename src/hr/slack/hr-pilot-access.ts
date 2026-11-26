@@ -133,3 +133,40 @@ export function checkPilotAccess(
 
   return { allowed: true, reason: 'allowed' };
 }
+
+/**
+ * Check whether a DM event is eligible for the HR AI pilot.
+ *
+ * Requires:
+ *   - Pilot mode enabled with valid configuration.
+ *   - DM access explicitly enabled (HR_PILOT_DM_ENABLED=true).
+ *   - Sender is in the approved user list.
+ *   - Channel type indicates a direct message ('im' in Slack events).
+ *
+ * Pure function. No Slack API calls.
+ */
+export function checkDMPilotAccess(
+  config: HRPilotConfig,
+  slackUserId: string,
+  channelType: string
+): PilotCheckResult {
+  if (!config.enabled) {
+    return { allowed: false, reason: 'pilot_disabled' };
+  }
+
+  if (!config.dmEnabled) {
+    return { allowed: false, reason: 'dm_not_enabled' };
+  }
+
+  if (!config.approvedUserIds.has(slackUserId)) {
+    return { allowed: false, reason: 'user_not_approved' };
+  }
+
+  // Slack DMs have channel_type 'im'
+  // Group DMs have 'mpim' - not supported for pilot
+  if (channelType !== 'im') {
+    return { allowed: false, reason: 'not_private_channel' };
+  }
+
+  return { allowed: true, reason: 'allowed' };
+}
