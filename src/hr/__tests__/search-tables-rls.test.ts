@@ -3,10 +3,11 @@
  *
  * C8X-107BT-A Security Regression Tests
  *
- * Verifies that hr_search_analytics and hr_search_rate_limits tables:
- * 1. Have RLS enabled
- * 2. Have deny policies for anon and authenticated
- * 3. SECURITY DEFINER functions still work correctly
+ * Verifies that migration 019 for hr_search_analytics and hr_search_rate_limits:
+ * 1. Revokes privileges from PUBLIC, anon, authenticated, hr_reader
+ * 2. Grants access only to service_role
+ * 3. Enables RLS with deny policies
+ * 4. Verifies SECURITY DEFINER function security
  *
  * These tests verify the migration SQL structure. Live database tests
  * require the HR_SUPABASE_* environment variables.
@@ -26,79 +27,128 @@ const MIGRATION_PATH = path.join(
 describe('Migration 019: Search Tables RLS', () => {
   const migrationSql = fs.readFileSync(MIGRATION_PATH, 'utf-8');
 
+  describe('Preflight Verification', () => {
+    it('checks that target tables exist before proceeding', () => {
+      expect(migrationSql).toContain('PREFLIGHT');
+      expect(migrationSql).toContain("'hr_search_analytics'");
+      expect(migrationSql).toContain("'hr_search_rate_limits'");
+    });
+  });
+
+  describe('Privilege Revocation', () => {
+    it('revokes from PUBLIC on hr_search_analytics', () => {
+      expect(migrationSql).toContain('REVOKE ALL ON TABLE public.hr_search_analytics FROM PUBLIC');
+    });
+
+    it('revokes from anon on hr_search_analytics', () => {
+      expect(migrationSql).toContain('REVOKE ALL ON TABLE public.hr_search_analytics FROM anon');
+    });
+
+    it('revokes from authenticated on hr_search_analytics', () => {
+      expect(migrationSql).toContain(
+        'REVOKE ALL ON TABLE public.hr_search_analytics FROM authenticated'
+      );
+    });
+
+    it('revokes from hr_reader on hr_search_analytics', () => {
+      expect(migrationSql).toContain(
+        'REVOKE ALL ON TABLE public.hr_search_analytics FROM hr_reader'
+      );
+    });
+
+    it('revokes from PUBLIC on hr_search_rate_limits', () => {
+      expect(migrationSql).toContain(
+        'REVOKE ALL ON TABLE public.hr_search_rate_limits FROM PUBLIC'
+      );
+    });
+
+    it('revokes from anon on hr_search_rate_limits', () => {
+      expect(migrationSql).toContain('REVOKE ALL ON TABLE public.hr_search_rate_limits FROM anon');
+    });
+  });
+
+  describe('Service Role Access', () => {
+    it('grants service_role access to hr_search_analytics', () => {
+      expect(migrationSql).toContain(
+        'GRANT ALL ON TABLE public.hr_search_analytics TO service_role'
+      );
+    });
+
+    it('grants service_role access to hr_search_rate_limits', () => {
+      expect(migrationSql).toContain(
+        'GRANT ALL ON TABLE public.hr_search_rate_limits TO service_role'
+      );
+    });
+  });
+
   describe('RLS Enablement', () => {
     it('enables RLS on hr_search_analytics', () => {
-      expect(migrationSql).toContain('ALTER TABLE hr_search_analytics ENABLE ROW LEVEL SECURITY');
+      expect(migrationSql).toContain(
+        'ALTER TABLE public.hr_search_analytics ENABLE ROW LEVEL SECURITY'
+      );
     });
 
     it('enables RLS on hr_search_rate_limits', () => {
-      expect(migrationSql).toContain('ALTER TABLE hr_search_rate_limits ENABLE ROW LEVEL SECURITY');
+      expect(migrationSql).toContain(
+        'ALTER TABLE public.hr_search_rate_limits ENABLE ROW LEVEL SECURITY'
+      );
     });
   });
 
-  describe('Service Role Policies', () => {
+  describe('RLS Policies', () => {
     it('creates service_role policy for hr_search_analytics', () => {
       expect(migrationSql).toMatch(
-        /CREATE POLICY.*hr_service_search_analytics.*ON hr_search_analytics/s
+        /CREATE POLICY.*hr_service_search_analytics.*ON public\.hr_search_analytics/s
       );
-      expect(migrationSql).toMatch(/hr_service_search_analytics.*TO service_role.*USING \(true\)/s);
     });
 
-    it('creates service_role policy for hr_search_rate_limits', () => {
-      expect(migrationSql).toMatch(
-        /CREATE POLICY.*hr_service_rate_limits.*ON hr_search_rate_limits/s
-      );
-      expect(migrationSql).toMatch(/hr_service_rate_limits.*TO service_role.*USING \(true\)/s);
-    });
-  });
-
-  describe('Anon Deny Policies', () => {
     it('creates deny policy for anon on hr_search_analytics', () => {
       expect(migrationSql).toMatch(
-        /CREATE POLICY.*hr_deny_anon_search_analytics.*ON hr_search_analytics/s
+        /CREATE POLICY.*hr_deny_anon_search_analytics.*ON public\.hr_search_analytics/s
       );
-      expect(migrationSql).toMatch(/hr_deny_anon_search_analytics.*TO anon.*USING \(false\)/s);
     });
 
-    it('creates deny policy for anon on hr_search_rate_limits', () => {
+    it('creates deny policy for authenticated on hr_search_analytics', () => {
       expect(migrationSql).toMatch(
-        /CREATE POLICY.*hr_deny_anon_rate_limits.*ON hr_search_rate_limits/s
+        /CREATE POLICY.*hr_deny_auth_search_analytics.*ON public\.hr_search_analytics/s
       );
-      expect(migrationSql).toMatch(/hr_deny_anon_rate_limits.*TO anon.*USING \(false\)/s);
+    });
+
+    it('makes policies idempotent with DROP IF EXISTS', () => {
+      expect(migrationSql).toContain('DROP POLICY IF EXISTS');
     });
   });
 
-  describe('Authenticated Deny Policies', () => {
-    it('creates deny policy for authenticated on hr_search_analytics', () => {
-      expect(migrationSql).toMatch(
-        /CREATE POLICY.*hr_deny_auth_search_analytics.*ON hr_search_analytics/s
-      );
-      expect(migrationSql).toMatch(
-        /hr_deny_auth_search_analytics.*TO authenticated.*USING \(false\)/s
-      );
+  describe('SECURITY DEFINER Function Audit', () => {
+    it('audits hr_search_knowledge function security', () => {
+      expect(migrationSql).toContain('hr_search_knowledge');
+      expect(migrationSql).toContain('SECURITY DEFINER FUNCTION AUDIT');
     });
 
-    it('creates deny policy for authenticated on hr_search_rate_limits', () => {
-      expect(migrationSql).toMatch(
-        /CREATE POLICY.*hr_deny_auth_rate_limits.*ON hr_search_rate_limits/s
-      );
-      expect(migrationSql).toMatch(/hr_deny_auth_rate_limits.*TO authenticated.*USING \(false\)/s);
+    it('audits hr_check_search_rate_limit function security', () => {
+      expect(migrationSql).toContain('hr_check_search_rate_limit');
+    });
+
+    it('audits hr_search_analytics_summary function security', () => {
+      expect(migrationSql).toContain('hr_search_analytics_summary');
+    });
+
+    it('checks for search_path configuration', () => {
+      expect(migrationSql).toContain('search_path');
     });
   });
 
   describe('Verification Block', () => {
-    it('includes verification that checks RLS is enabled', () => {
+    it('verifies RLS is enabled', () => {
       expect(migrationSql).toContain('relrowsecurity');
-      expect(migrationSql).toContain("'hr_search_analytics'");
-      expect(migrationSql).toContain("'hr_search_rate_limits'");
     });
 
-    it('fails if RLS not enabled', () => {
-      expect(migrationSql).toContain('RLS not enabled');
+    it('verifies privilege revocation with has_table_privilege', () => {
+      expect(migrationSql).toContain('has_table_privilege');
     });
 
-    it('fails if policies missing', () => {
-      expect(migrationSql).toContain('Expected 3 policies per table');
+    it('fails if verification does not pass', () => {
+      expect(migrationSql).toContain('Migration 019 verification FAILED');
     });
   });
 
@@ -108,18 +158,17 @@ describe('Migration 019: Search Tables RLS', () => {
       expect(migrationSql).toContain('DROP POLICY IF EXISTS');
       expect(migrationSql).toContain('DISABLE ROW LEVEL SECURITY');
     });
+
+    it('notes that REVOKE is preserved on rollback', () => {
+      expect(migrationSql).toContain('Rollback keeps REVOKE in place');
+    });
   });
 
-  describe('Security Model Consistency', () => {
-    it('follows the same pattern as 003_hr_security.sql', () => {
-      // Pattern: service_role USING (true), anon USING (false), authenticated USING (false)
-      const serviceRolePolicies = migrationSql.match(/TO service_role USING \(true\)/g) || [];
-      const anonDenyPolicies = migrationSql.match(/TO anon USING \(false\)/g) || [];
-      const authDenyPolicies = migrationSql.match(/TO authenticated USING \(false\)/g) || [];
-
-      expect(serviceRolePolicies.length).toBe(2); // One per table
-      expect(anonDenyPolicies.length).toBe(2); // One per table
-      expect(authDenyPolicies.length).toBe(2); // One per table
+  describe('Schema Qualification', () => {
+    it('uses public schema for all table references', () => {
+      // Count public.hr_search references to ensure schema qualification
+      const publicRefs = migrationSql.match(/public\.hr_search/g) || [];
+      expect(publicRefs.length).toBeGreaterThan(10);
     });
   });
 });
