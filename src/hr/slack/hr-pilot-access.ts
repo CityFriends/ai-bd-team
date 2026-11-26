@@ -7,17 +7,19 @@
  * Security contract:
  *   - Pilot mode defaults to OFF.
  *   - Missing, empty, or malformed configuration denies all access.
- *   - Authorization requires BOTH an approved user ID AND an
- *     approved private channel ID.
+ *   - Private channel access requires BOTH an approved user ID AND
+ *     an approved private channel ID.
+ *   - DM access requires explicit opt-in AND an approved user ID.
  *   - Channel names are descriptive only; authorization uses
  *     immutable Slack channel IDs.
- *   - Employee DMs and public channels are never eligible.
+ *   - Public channels are never eligible.
  *   - This module makes no Slack API calls.
  *
- * Future environment variables (not set in production yet):
+ * Environment variables:
  *   HR_PILOT_ENABLED        — 'true' to activate pilot mode
  *   HR_PILOT_USER_IDS       — comma-separated Slack user IDs
  *   HR_PILOT_CHANNEL_ID     — single private channel ID
+ *   HR_PILOT_DM_ENABLED     — 'true' to allow DM conversations (default: false)
  */
 
 // Slack user/channel ID patterns
@@ -31,6 +33,8 @@ export interface HRPilotConfig {
   approvedUserIds: ReadonlySet<string>;
   /** Approved private test channel ID. Null = deny all channel messages. */
   approvedChannelId: string | null;
+  /** Whether DM access is enabled for approved users. Defaults to false. */
+  dmEnabled: boolean;
 }
 
 /**
@@ -40,7 +44,12 @@ export interface HRPilotConfig {
 export function loadPilotConfig(): HRPilotConfig {
   const enabled = process.env.HR_PILOT_ENABLED?.toLowerCase() === 'true';
   if (!enabled) {
-    return { enabled: false, approvedUserIds: new Set(), approvedChannelId: null };
+    return {
+      enabled: false,
+      approvedUserIds: new Set(),
+      approvedChannelId: null,
+      dmEnabled: false,
+    };
   }
 
   // Parse user IDs
@@ -60,12 +69,20 @@ export function loadPilotConfig(): HRPilotConfig {
   const rawChannel = (process.env.HR_PILOT_CHANNEL_ID || '').trim();
   const approvedChannelId = SLACK_CHANNEL_ID_RE.test(rawChannel) ? rawChannel : null;
 
-  // If no valid users or no valid channel, disable pilot
-  if (userIds.size === 0 || !approvedChannelId) {
-    return { enabled: false, approvedUserIds: new Set(), approvedChannelId: null };
+  // Parse DM enabled flag (requires explicit opt-in)
+  const dmEnabled = process.env.HR_PILOT_DM_ENABLED?.toLowerCase() === 'true';
+
+  // If no valid users or no valid channel (and DM not enabled), disable pilot
+  if (userIds.size === 0 || (!approvedChannelId && !dmEnabled)) {
+    return {
+      enabled: false,
+      approvedUserIds: new Set(),
+      approvedChannelId: null,
+      dmEnabled: false,
+    };
   }
 
-  return { enabled: true, approvedUserIds: userIds, approvedChannelId };
+  return { enabled: true, approvedUserIds: userIds, approvedChannelId, dmEnabled };
 }
 
 export interface PilotCheckResult {
@@ -75,6 +92,7 @@ export interface PilotCheckResult {
     | 'user_not_approved'
     | 'channel_not_approved'
     | 'not_private_channel'
+    | 'dm_not_enabled'
     | 'allowed';
 }
 
