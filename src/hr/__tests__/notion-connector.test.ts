@@ -8,7 +8,6 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import {
   classifyPage,
   classifyWithVerifiedPath,
-  findApprovedRootFromAncestry,
   shouldQuarantine,
   resolveAncestry,
   type ApprovedRoot,
@@ -27,9 +26,9 @@ import {
 } from '../notion/sync-engine.js';
 import { isNotionSyncEnabled } from '../config/hr-controls.js';
 import { retrieveForUser } from '../notion/retrieval.js';
-import { createHRAuth } from '../auth/hr-auth.js';
 import type { HRReaderPool } from '../database/hr-client.js';
-import { createHmac } from 'crypto';
+import { createHmac, createHash, X509Certificate } from 'crypto';
+import * as fs from 'fs';
 
 // ============================================================
 // Fixtures
@@ -484,7 +483,6 @@ describe('Sync Discovery', () => {
   });
 
   it('8. Content hash change triggers re-sync', () => {
-    const { createHash } = require('crypto');
     const h1 = createHash('sha256').update('old content').digest('hex');
     const h2 = createHash('sha256').update('new content').digest('hex');
     expect(h1).not.toBe(h2);
@@ -598,7 +596,6 @@ describe('Source Approval and Deduplication', () => {
   });
 
   it('19. Content hash prevents unnecessary re-chunking', () => {
-    const { createHash } = require('crypto');
     const text = 'Same content';
     expect(createHash('sha256').update(text).digest('hex')).toBe(
       createHash('sha256').update(text).digest('hex')
@@ -640,7 +637,7 @@ describe('Citations, Rate Limiting, Isolation', () => {
     await retrieveForUser(pool, TEST_SIGNING_SECRET, 'test', 'UEMP1');
     // Verify the query includes the identity token (base64.hex format)
     const queryArgs = (pool.query as any).mock.calls[0];
-    expect(queryArgs[0]).toContain('hr_retrieve_knowledge_v2');
+    expect(queryArgs[0]).toContain('hr_retrieve_knowledge_v3');
     const token = queryArgs[1][0] as string;
     expect(token).toContain('.'); // base64.hex format
   });
@@ -808,11 +805,11 @@ describe('Chunk ID Integration', () => {
     expect(result.error).toBe('Invalid chunk identifier in retrieval result');
   });
 
-  it('CID7. Retrieval calls hr_retrieve_knowledge_v2', async () => {
+  it('CID7. Retrieval calls hr_retrieve_knowledge_v3', async () => {
     const pool = mockReaderPool([]);
     await retrieveForUser(pool, TEST_SIGNING_SECRET, 'test', 'UEMP1');
     const queryArgs = (pool.query as any).mock.calls[0];
-    expect(queryArgs[0]).toBe('SELECT * FROM hr_retrieve_knowledge_v2($1, $2, $3, $4)');
+    expect(queryArgs[0]).toBe('SELECT * FROM hr_retrieve_knowledge_v3($1, $2, $3, $4)');
   });
 
   it('CID8. Citation metadata unchanged with chunk_id present', async () => {
@@ -904,7 +901,7 @@ describe('Security Regression — Roots', () => {
       'utf-8'
     );
     expect(content).not.toContain('retrieveDirect');
-    expect(content).toContain('hr_retrieve_knowledge_v2');
+    expect(content).toContain('hr_retrieve_knowledge_v3');
     expect(content).toContain('createIdentityToken');
     expect(content).not.toContain('service_role'); // Uses hr_reader, not service_role
   });
@@ -1181,8 +1178,6 @@ describe('Security Hardening', () => {
   });
 
   it('S1b. Embedded Supabase CA is a valid X509 certificate', () => {
-    const { X509Certificate } = require('crypto');
-    const fs = require('fs');
     const src = fs.readFileSync(
       new URL('../database/hr-client.ts', import.meta.url).pathname,
       'utf-8'
