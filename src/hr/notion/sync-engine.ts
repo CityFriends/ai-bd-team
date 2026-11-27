@@ -12,13 +12,15 @@
 import { createHash } from 'crypto';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
-  searchAllPages, getPage, getDatabase, fetchPageBlocks,
-  NotionAuthError, getParentId, type NotionPage,
+  searchAllPages,
+  getPage,
+  getDatabase,
+  fetchPageBlocks,
+  NotionAuthError,
+  getParentId,
+  type NotionPage,
 } from './api-client.js';
-import {
-  classifyWithVerifiedPath, resolveAncestry,
-  type ApprovedRoot,
-} from './classifier.js';
+import { classifyWithVerifiedPath, resolveAncestry, type ApprovedRoot } from './classifier.js';
 import { isNotionSyncEnabled } from '../config/hr-controls.js';
 
 export interface SyncResult {
@@ -42,17 +44,32 @@ export async function fullDiscovery(
   approvedRoots: ApprovedRoot[]
 ): Promise<SyncResult> {
   if (!isNotionSyncEnabled()) {
-    return { pagesDiscovered: 0, pagesUpdated: 0, pagesRevoked: 0, pagesExcluded: 0, error: SYNC_DISABLED_ERROR };
+    return {
+      pagesDiscovered: 0,
+      pagesUpdated: 0,
+      pagesRevoked: 0,
+      pagesExcluded: 0,
+      error: SYNC_DISABLED_ERROR,
+    };
   }
 
-  const result: SyncResult = { pagesDiscovered: 0, pagesUpdated: 0, pagesRevoked: 0, pagesExcluded: 0, error: null };
+  const result: SyncResult = {
+    pagesDiscovered: 0,
+    pagesUpdated: 0,
+    pagesRevoked: 0,
+    pagesExcluded: 0,
+    error: null,
+  };
 
   try {
     const pages = await searchAllPages(connectionId, token);
     const seenNotionIds = new Set<string>();
 
     // Build a title cache for ancestry resolution (avoids redundant API calls)
-    const titleCache = new Map<string, { id: string; title: string; parentPageId: string | null }>();
+    const titleCache = new Map<
+      string,
+      { id: string; title: string; parentPageId: string | null }
+    >();
     for (const p of pages) {
       titleCache.set(p.id, {
         id: p.id,
@@ -68,7 +85,11 @@ export async function fullDiscovery(
       // Try as a page first, then as a database (wiki databases are not pages)
       const fetched = await getPage(connectionId, token, objectId);
       if (fetched) {
-        const entry = { id: fetched.id, title: extractTitle(fetched), parentPageId: getParentId(fetched) };
+        const entry = {
+          id: fetched.id,
+          title: extractTitle(fetched),
+          parentPageId: getParentId(fetched),
+        };
         titleCache.set(objectId, entry);
         return entry;
       }
@@ -98,20 +119,40 @@ export async function fullDiscovery(
       }
 
       const classification = classifyWithVerifiedPath(
-        page.id, title, ancestry.pathString, ancestorIds, approvedRoots
+        page.id,
+        title,
+        ancestry.pathString,
+        ancestorIds,
+        approvedRoots
       );
 
       if (!classification.approvedRoot) continue;
 
       if (classification.isExcluded) {
-        await upsertPage(db, connectionId, classification.approvedRoot.id, page, title,
-          classification.accessClassification || 'employee_safe', true, classification.exclusionReason);
+        await upsertPage(
+          db,
+          connectionId,
+          classification.approvedRoot.id,
+          page,
+          title,
+          classification.accessClassification || 'employee_safe',
+          true,
+          classification.exclusionReason
+        );
         result.pagesExcluded++;
         continue;
       }
 
-      await upsertPage(db, connectionId, classification.approvedRoot.id, page, title,
-        classification.accessClassification!, false, null);
+      await upsertPage(
+        db,
+        connectionId,
+        classification.approvedRoot.id,
+        page,
+        title,
+        classification.accessClassification!,
+        false,
+        null
+      );
       result.pagesDiscovered++;
     }
 
@@ -130,22 +171,27 @@ export async function fullDiscovery(
     }
 
     // Update connection
-    await db.from('hr_notion_connections').update({
-      last_sync_at: new Date().toISOString(),
-      last_sync_status: 'success',
-      last_auth_verified_at: new Date().toISOString(),
-    }).eq('id', connectionId);
-
+    await db
+      .from('hr_notion_connections')
+      .update({
+        last_sync_at: new Date().toISOString(),
+        last_sync_status: 'success',
+        last_auth_verified_at: new Date().toISOString(),
+      })
+      .eq('id', connectionId);
   } catch (err) {
     if (err instanceof NotionAuthError) {
       await deactivateConnection(db, connectionId);
       result.error = 'Authentication failed';
     } else {
       result.error = err instanceof Error ? err.message : String(err);
-      await db.from('hr_notion_connections').update({
-        last_sync_status: 'error',
-        last_sync_error: result.error,
-      }).eq('id', connectionId);
+      await db
+        .from('hr_notion_connections')
+        .update({
+          last_sync_status: 'error',
+          last_sync_error: result.error,
+        })
+        .eq('id', connectionId);
     }
   }
 
@@ -163,10 +209,22 @@ export async function incrementalVerification(
   approvedRoots: ApprovedRoot[]
 ): Promise<SyncResult> {
   if (!isNotionSyncEnabled()) {
-    return { pagesDiscovered: 0, pagesUpdated: 0, pagesRevoked: 0, pagesExcluded: 0, error: SYNC_DISABLED_ERROR };
+    return {
+      pagesDiscovered: 0,
+      pagesUpdated: 0,
+      pagesRevoked: 0,
+      pagesExcluded: 0,
+      error: SYNC_DISABLED_ERROR,
+    };
   }
 
-  const result: SyncResult = { pagesDiscovered: 0, pagesUpdated: 0, pagesRevoked: 0, pagesExcluded: 0, error: null };
+  const result: SyncResult = {
+    pagesDiscovered: 0,
+    pagesUpdated: 0,
+    pagesRevoked: 0,
+    pagesExcluded: 0,
+    error: null,
+  };
 
   try {
     const { data: pages } = await db
@@ -204,18 +262,28 @@ export async function incrementalVerification(
         }
       }
       const classification = classifyWithVerifiedPath(
-        notionPage.id, title, title, ancestorIds, approvedRoots
+        notionPage.id,
+        title,
+        title,
+        ancestorIds,
+        approvedRoots
       );
-      if (!classification.approvedRoot || classification.approvedRoot.id !== page.approved_root_id) {
+      if (
+        !classification.approvedRoot ||
+        classification.approvedRoot.id !== page.approved_root_id
+      ) {
         await revokePage(db, page.id, 'moved_outside_approved_root');
         result.pagesRevoked++;
         continue;
       }
 
       // Update verification timestamp
-      await db.from('hr_knowledge_pages').update({
-        last_verified_at: new Date().toISOString(),
-      }).eq('id', page.id);
+      await db
+        .from('hr_knowledge_pages')
+        .update({
+          last_verified_at: new Date().toISOString(),
+        })
+        .eq('id', page.id);
 
       // Re-sync content if changed
       if (notionPage.last_edited_time > (page.notion_last_edited || '')) {
@@ -224,12 +292,14 @@ export async function incrementalVerification(
       }
     }
 
-    await db.from('hr_notion_connections').update({
-      last_sync_at: new Date().toISOString(),
-      last_sync_status: 'success',
-      last_auth_verified_at: new Date().toISOString(),
-    }).eq('id', connectionId);
-
+    await db
+      .from('hr_notion_connections')
+      .update({
+        last_sync_at: new Date().toISOString(),
+        last_sync_status: 'success',
+        last_auth_verified_at: new Date().toISOString(),
+      })
+      .eq('id', connectionId);
   } catch (err) {
     if (err instanceof NotionAuthError) {
       await deactivateConnection(db, connectionId);
@@ -245,6 +315,13 @@ export async function incrementalVerification(
 /**
  * Sync a single page's content — extract text, chunk, and store.
  * Blocked when HR_NOTION_SYNC_ENABLED != 'true'.
+ *
+ * VERSION PRESERVATION (C8X-107BT-A-QA3):
+ * - Preserves chunks for content hashes that have active approvals
+ * - New revisions are staged separately using their content hash
+ * - Uses upsert to handle duplicate sync events safely
+ * - Retrieval continues to work for approved versions while new
+ *   content awaits approval
  */
 export async function syncPageContent(
   db: SupabaseClient,
@@ -267,29 +344,104 @@ export async function syncPageContent(
 
   if (existing?.content_hash === newHash) return;
 
-  // Chunk the content
-  const chunks = splitIntoChunks(text, blocks, 1500, 200);
+  // Check if chunks already exist for this content hash (re-sync idempotency)
+  const { count: existingChunksForHash } = await db
+    .from('hr_knowledge_chunks')
+    .select('id', { count: 'exact', head: true })
+    .eq('page_id', pageId)
+    .eq('page_content_hash', newHash);
 
-  // Atomic: delete old chunks + insert new
-  await db.from('hr_knowledge_chunks').delete().eq('page_id', pageId);
+  // Skip chunk creation if they already exist for this hash
+  if (!existingChunksForHash || existingChunksForHash === 0) {
+    // Chunk the content
+    const chunks = splitIntoChunks(text, blocks, 1500, 200);
 
-  for (let i = 0; i < chunks.length; i++) {
-    await db.from('hr_knowledge_chunks').insert({
-      page_id: pageId,
-      chunk_index: i,
-      content_text: chunks[i].text,
-      content_hash: createHash('sha256').update(chunks[i].text, 'utf8').digest('hex'),
-      notion_block_ids: chunks[i].blockIds,
-      heading_path: chunks[i].headingPath,
-      first_block_id: chunks[i].firstBlockId,
-    });
+    // VERSION PRESERVATION: Only delete chunks for hashes WITHOUT active approvals
+    // This preserves approved content while staging new revisions
+    await deleteUnapprovedChunks(db, pageId, newHash);
+
+    // Insert new chunks with the new content hash
+    // Uses page_content_hash to enable version coexistence
+    for (let i = 0; i < chunks.length; i++) {
+      await db.from('hr_knowledge_chunks').upsert(
+        {
+          page_id: pageId,
+          chunk_index: i,
+          page_content_hash: newHash,
+          content_text: chunks[i].text,
+          content_hash: createHash('sha256').update(chunks[i].text, 'utf8').digest('hex'),
+          notion_block_ids: chunks[i].blockIds,
+          heading_path: chunks[i].headingPath,
+          first_block_id: chunks[i].firstBlockId,
+        },
+        {
+          onConflict: 'page_id,chunk_index,page_content_hash',
+        }
+      );
+    }
   }
 
-  await db.from('hr_knowledge_pages').update({
-    content_hash: newHash,
-    last_synced_at: new Date().toISOString(),
-    sync_status: 'synced',
-  }).eq('id', pageId);
+  // Update page metadata (always update even if chunks existed)
+  await db
+    .from('hr_knowledge_pages')
+    .update({
+      content_hash: newHash,
+      last_synced_at: new Date().toISOString(),
+      sync_status: 'synced',
+    })
+    .eq('id', pageId);
+}
+
+/**
+ * Delete chunks that don't have active approvals.
+ *
+ * Preserves chunks for any content hash that has:
+ * - A non-revoked approval (revoked_at IS NULL)
+ * - A currently effective or future-dated approval
+ *
+ * Also preserves the new hash being synced (even if not yet approved).
+ *
+ * This is called during sync to clean up orphaned chunks while
+ * preserving approved versions for retrieval.
+ */
+async function deleteUnapprovedChunks(
+  db: SupabaseClient,
+  pageId: string,
+  newHash: string
+): Promise<void> {
+  // Get all content hashes that have active approvals for this page
+  const { data: approvedHashes } = await db
+    .from('hr_page_approvals')
+    .select('approved_content_hash')
+    .eq('knowledge_page_id', pageId)
+    .is('revoked_at', null);
+
+  const protectedHashes = new Set<string>();
+  protectedHashes.add(newHash); // Always protect the new hash being synced
+
+  for (const approval of approvedHashes || []) {
+    if (approval.approved_content_hash) {
+      protectedHashes.add(approval.approved_content_hash);
+    }
+  }
+
+  // Delete chunks for hashes that are NOT protected
+  // This requires a custom query since Supabase doesn't support NOT IN directly
+  const { data: allChunks } = await db
+    .from('hr_knowledge_chunks')
+    .select('id, page_content_hash')
+    .eq('page_id', pageId);
+
+  const chunksToDelete: string[] = [];
+  for (const chunk of allChunks || []) {
+    if (!protectedHashes.has(chunk.page_content_hash)) {
+      chunksToDelete.push(chunk.id);
+    }
+  }
+
+  if (chunksToDelete.length > 0) {
+    await db.from('hr_knowledge_chunks').delete().in('id', chunksToDelete);
+  }
 }
 
 /**
@@ -299,11 +451,14 @@ export async function deactivateConnection(
   db: SupabaseClient,
   connectionId: string
 ): Promise<void> {
-  await db.from('hr_notion_connections').update({
-    is_active: false,
-    last_sync_status: 'error',
-    last_sync_error: 'Authentication failed (401)',
-  }).eq('id', connectionId);
+  await db
+    .from('hr_notion_connections')
+    .update({
+      is_active: false,
+      last_sync_status: 'error',
+      last_sync_error: 'Authentication failed (401)',
+    })
+    .eq('id', connectionId);
   console.log(`[Notion Sync] Connection ${connectionId} deactivated — retrieval blocked`);
 }
 
@@ -316,11 +471,14 @@ export async function revokePage(
   reason: string
 ): Promise<void> {
   await db.from('hr_knowledge_chunks').delete().eq('page_id', pageId);
-  await db.from('hr_knowledge_pages').update({
-    sync_status: 'revoked',
-    sync_error: reason,
-    updated_at: new Date().toISOString(),
-  }).eq('id', pageId);
+  await db
+    .from('hr_knowledge_pages')
+    .update({
+      sync_status: 'revoked',
+      sync_error: reason,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', pageId);
 }
 
 // ============================================================
@@ -337,20 +495,23 @@ async function upsertPage(
   isExcluded: boolean,
   exclusionReason: string | null
 ): Promise<void> {
-  await db.from('hr_knowledge_pages').upsert({
-    connection_id: connectionId,
-    approved_root_id: approvedRootId,
-    notion_page_id: page.id,
-    title,
-    parent_notion_id: page.parent?.page_id || null,
-    page_url: page.url,
-    access_classification: accessClassification,
-    notion_last_edited: page.last_edited_time,
-    is_excluded: isExcluded,
-    exclusion_reason: exclusionReason,
-    sync_status: isExcluded ? 'excluded' : 'pending',
-    updated_at: new Date().toISOString(),
-  }, { onConflict: 'connection_id,notion_page_id' });
+  await db.from('hr_knowledge_pages').upsert(
+    {
+      connection_id: connectionId,
+      approved_root_id: approvedRootId,
+      notion_page_id: page.id,
+      title,
+      parent_notion_id: page.parent?.page_id || null,
+      page_url: page.url,
+      access_classification: accessClassification,
+      notion_last_edited: page.last_edited_time,
+      is_excluded: isExcluded,
+      exclusion_reason: exclusionReason,
+      sync_status: isExcluded ? 'excluded' : 'pending',
+      updated_at: new Date().toISOString(),
+    },
+    { onConflict: 'connection_id,notion_page_id' }
+  );
 }
 
 function extractTitle(page: NotionPage): string {
