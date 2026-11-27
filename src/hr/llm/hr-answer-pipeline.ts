@@ -62,6 +62,10 @@ const FALLBACK_CITATION = FALLBACK_LLM;
 const FALLBACK_UNSAFE = FALLBACK_LLM;
 const FALLBACK_PROMPT =
   'That question is too complex for me to process right now. Please try a shorter question or contact your HR team.';
+const FALLBACK_AMBIGUOUS =
+  "It looks like you're asking a follow-up question. To continue a previous conversation, " +
+  'please reply in that thread. For a new question, try including more context ' +
+  '(e.g., "Can I carry over PTO days?" instead of "Can I carry them over?").';
 
 // ── Pipeline Dependencies ───────────────────────────────────
 
@@ -124,6 +128,53 @@ export interface PipelineOptions {
    * Provides context only — retrieval is always performed fresh.
    */
   conversationHistory?: ConversationTurn[];
+}
+
+// ── Ambiguous Question Detection ──────────────────────────
+
+/**
+ * Pronouns and vague references that suggest a follow-up question.
+ * These words without topic context indicate the question depends on
+ * prior conversation that may not be available.
+ */
+const AMBIGUOUS_PRONOUNS = /\b(them|they|it|that|this|those|these|the same|my|their)\b/i;
+
+/**
+ * HR topic keywords that anchor a question to a specific subject.
+ * If a question contains these, it's not considered ambiguous.
+ */
+const TOPIC_ANCHORS =
+  /\b(pto|vacation|time off|leave|sick|parental|maternity|paternity|benefits|insurance|401k|health|medical|dental|vision|remote|wfh|work from home|salary|pay|bonus|expense|travel|holiday|onboarding|performance|termination|resignation|harassment|discrimination|timekeeping|timesheet)\b/i;
+
+/**
+ * Detect if a question appears to be an ambiguous follow-up.
+ *
+ * A question is ambiguous if it:
+ * 1. Contains pronouns/vague references (them, it, that, etc.)
+ * 2. Does NOT contain topic-anchoring keywords
+ * 3. Is being asked without conversation context
+ *
+ * Examples:
+ * - "can I carry them over?" → ambiguous (no topic anchor)
+ * - "can I carry over my PTO?" → NOT ambiguous (has "PTO")
+ * - "does that cover dependents?" → ambiguous
+ * - "does health insurance cover dependents?" → NOT ambiguous
+ */
+function isAmbiguousFollowUp(question: string, hasConversationContext: boolean): boolean {
+  // If we have conversation context, the question isn't ambiguous
+  // because we can resolve the pronouns from prior turns
+  if (hasConversationContext) return false;
+
+  // Check if the question has vague references
+  const hasVagueReference = AMBIGUOUS_PRONOUNS.test(question);
+  if (!hasVagueReference) return false;
+
+  // Check if the question has topic anchors that make it self-contained
+  const hasTopicAnchor = TOPIC_ANCHORS.test(question);
+  if (hasTopicAnchor) return false;
+
+  // Question has vague references without topic anchors and no context
+  return true;
 }
 
 // ── Query Augmentation ─────────────────────────────────────
@@ -271,12 +322,22 @@ export async function executeHRPipeline(
         chunkCount: retrieval.chunks.length,
       });
     }
-    const fallback =
-      promptResult.code === 'no_evidence'
-        ? FALLBACK_NO_EVIDENCE
-        : promptResult.code === 'prompt_too_large'
-          ? FALLBACK_PROMPT
-          : FALLBACK_QUESTION;
+
+    // For no_evidence, check if this appears to be an ambiguous follow-up
+    // question that would benefit from thread context guidance
+    let fallback: string;
+    if (promptResult.code === 'no_evidence') {
+      const hasContext = !!(conversationHistory && conversationHistory.length > 0);
+      if (isAmbiguousFollowUp(question, hasContext)) {
+        fallback = FALLBACK_AMBIGUOUS;
+      } else {
+        fallback = FALLBACK_NO_EVIDENCE;
+      }
+    } else if (promptResult.code === 'prompt_too_large') {
+      fallback = FALLBACK_PROMPT;
+    } else {
+      fallback = FALLBACK_QUESTION;
+    }
     return { ok: false, code: promptResult.code, fallbackMessage: fallback };
   }
 

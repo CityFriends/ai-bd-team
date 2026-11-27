@@ -701,3 +701,126 @@ describe('Pipeline query augmentation (C8X-107BT-A-QA1)', () => {
     expect(capturedQuery).toMatch(/benefits|insurance/i);
   });
 });
+
+// ── Ambiguous Question Detection (C8X-107BT-A-QA2) ─────────
+
+describe('Ambiguous follow-up question handling (C8X-107BT-A-QA2)', () => {
+  const mockLLMResponseAmb = JSON.stringify({
+    text: 'Yes, up to 5 days can be carried over.',
+    citedChunkIds: ['bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'],
+  });
+
+  const makeMockTransportAmb = (responseText: string) => ({
+    createMessage: vi.fn().mockResolvedValue({
+      type: 'message',
+      content: [{ type: 'text', text: responseText }],
+    }),
+  });
+
+  beforeEach(() => {
+    vi.stubEnv('HR_AI_ENABLED', 'true');
+    vi.stubEnv('HR_LLM_ENABLED', 'true');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('provides helpful guidance for ambiguous top-level follow-up', async () => {
+    // Returns no chunks to trigger no_evidence path
+    const retrieveFn = vi.fn().mockResolvedValue({ chunks: [], error: null });
+
+    const config: HRPipelineConfig = {
+      readerPool: {} as HRReaderPool,
+      signingSecret: 'test-secret',
+      llmConfig: { transport: makeMockTransportAmb(mockLLMResponseAmb) },
+      retrieveFn,
+    };
+
+    // Ambiguous question without conversation context
+    const result = await executeHRPipeline(config, 'can I carry them over?', 'U123');
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('no_evidence');
+    // Should get the ambiguous question guidance
+    expect(result.fallbackMessage).toContain('follow-up question');
+    expect(result.fallbackMessage).toContain('reply in that thread');
+    expect(result.fallbackMessage).toContain('including more context');
+  });
+
+  it('uses standard no_evidence for ambiguous question WITH context', async () => {
+    // Returns no chunks but has conversation context
+    const retrieveFn = vi.fn().mockResolvedValue({ chunks: [], error: null });
+
+    const config: HRPipelineConfig = {
+      readerPool: {} as HRReaderPool,
+      signingSecret: 'test-secret',
+      llmConfig: { transport: makeMockTransportAmb(mockLLMResponseAmb) },
+      retrieveFn,
+    };
+
+    const history: ConversationTurn[] = [
+      { timestamp: Date.now() - 60000, question: 'How many PTO days?', answer: '20 days.' },
+    ];
+
+    // Same ambiguous question but WITH context
+    const result = await executeHRPipeline(config, 'can I carry them over?', 'U123', {
+      conversationHistory: history,
+    });
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('no_evidence');
+    // Should NOT get the ambiguous guidance (we have context, so it's a real no_evidence)
+    expect(result.fallbackMessage).not.toContain('follow-up question');
+    expect(result.fallbackMessage).toContain('HR team for clarification');
+  });
+
+  it('uses standard no_evidence for self-contained question', async () => {
+    // Returns no chunks
+    const retrieveFn = vi.fn().mockResolvedValue({ chunks: [], error: null });
+
+    const config: HRPipelineConfig = {
+      readerPool: {} as HRReaderPool,
+      signingSecret: 'test-secret',
+      llmConfig: { transport: makeMockTransportAmb(mockLLMResponseAmb) },
+      retrieveFn,
+    };
+
+    // Question with topic anchor - not ambiguous even without context
+    const result = await executeHRPipeline(config, 'can I carry over unused PTO?', 'U123');
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe('no_evidence');
+    // Should get standard no_evidence (question is self-contained)
+    expect(result.fallbackMessage).not.toContain('follow-up question');
+    expect(result.fallbackMessage).toContain('HR team for clarification');
+  });
+
+  it('detects various ambiguous pronoun patterns', async () => {
+    const retrieveFn = vi.fn().mockResolvedValue({ chunks: [], error: null });
+
+    const config: HRPipelineConfig = {
+      readerPool: {} as HRReaderPool,
+      signingSecret: 'test-secret',
+      llmConfig: { transport: makeMockTransportAmb(mockLLMResponseAmb) },
+      retrieveFn,
+    };
+
+    const ambiguousQuestions = [
+      'does that cover dependents?',
+      'what about those for part-time?',
+      'can I use it for this purpose?',
+      'when does that expire?',
+    ];
+
+    for (const question of ambiguousQuestions) {
+      const result = await executeHRPipeline(config, question, 'U123');
+      expect(result.ok).toBe(false);
+      if (result.ok) continue;
+      expect(result.fallbackMessage).toContain('follow-up question');
+    }
+  });
+});
