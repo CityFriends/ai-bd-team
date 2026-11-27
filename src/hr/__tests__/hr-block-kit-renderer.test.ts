@@ -652,8 +652,8 @@ describe('renderAnswerAsBlocks — follow-up hint', () => {
         'elements' in b ? b.elements.map((e) => ('text' in e ? e.text : '')).join('') : ''
       );
 
-    // DM should have different hint text
-    expect(contextTexts.some((t) => t.includes('send another message'))).toBe(true);
+    // DM should have different hint text (thread-first UX)
+    expect(contextTexts.some((t) => t.includes('Reply here to continue'))).toBe(true);
     expect(contextTexts.some((t) => t.includes('Reply in this thread'))).toBe(false);
   });
 

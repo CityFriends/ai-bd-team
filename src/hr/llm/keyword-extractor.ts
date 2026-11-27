@@ -200,7 +200,18 @@ const HR_SYNONYMS: Array<{ pattern: RegExp; terms: string[] }> = [
   { pattern: /\bhybrid\b/i, terms: ['remote work', 'work from home', 'in-office'] },
 
   // Benefits
-  { pattern: /\bhealth\s*insurance\b/i, terms: ['medical', 'health benefits', 'coverage'] },
+  {
+    pattern: /\bhealthcare\b/i,
+    terms: ['health insurance', 'medical', 'health benefits', 'coverage'],
+  },
+  {
+    pattern: /\bhealth\s*care\b/i,
+    terms: ['health insurance', 'medical', 'health benefits', 'coverage'],
+  },
+  {
+    pattern: /\bhealth\s*insurance\b/i,
+    terms: ['healthcare', 'medical', 'health benefits', 'coverage'],
+  },
   { pattern: /\b401\s*k\b/i, terms: ['401k', 'retirement', 'pension', '401(k)'] },
   { pattern: /\bretirement\b/i, terms: ['401k', '401(k)', 'pension'] },
   { pattern: /\bdental\b/i, terms: ['dental insurance', 'dental benefits', 'dental plan'] },

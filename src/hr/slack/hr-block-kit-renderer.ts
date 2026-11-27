@@ -401,7 +401,7 @@ export function renderAnswerAsBlocks(
   //    Abstentions have empty citations and should not show this hint.
   if (uniqueSources.length > 0) {
     const followUpHint = isDM
-      ? '💬 _Have a follow-up question? Just send another message._'
+      ? '💬 _Have a follow-up? Reply here to continue our conversation._'
       : '💬 _Have a follow-up question? Reply in this thread to continue the conversation._';
     blocks.push(contextBlock(followUpHint));
   }

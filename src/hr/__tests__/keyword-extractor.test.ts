@@ -21,6 +21,42 @@ describe('extractSearchTerms', () => {
     expect(terms).toContain('vacation');
   });
 
+  // ── Carryover/Rollover Synonyms (QA1 regression) ─────────────
+
+  it('expands "carry over" to PTO-related terms', () => {
+    // Note: MAX_TERMS=6 limits total results. The key is PTO terms are included.
+    const terms = extractSearchTerms('Can I carry over unused PTO?');
+    expect(terms).toContain('pto');
+    expect(terms).toContain('paid time off');
+    expect(terms).toContain('vacation');
+  });
+
+  it('expands "carryover" (one word) to PTO-related terms', () => {
+    const terms = extractSearchTerms('What is the carryover policy?');
+    expect(terms).toContain('pto');
+    expect(terms).toContain('rollover');
+  });
+
+  it('expands "rollover" to carryover synonyms', () => {
+    const terms = extractSearchTerms('Is there a PTO rollover limit?');
+    expect(terms).toContain('rollover');
+    expect(terms).toContain('pto');
+    expect(terms).toContain('paid time off');
+  });
+
+  it('expands "accrual" to PTO terms', () => {
+    const terms = extractSearchTerms('How does vacation accrual work?');
+    expect(terms).toContain('pto');
+    expect(terms).toContain('vacation');
+  });
+
+  it('expands "unused" to carryover terms', () => {
+    const terms = extractSearchTerms('What happens to unused vacation days?');
+    expect(terms).toContain('unused');
+    expect(terms).toContain('vacation');
+    expect(terms).toContain('pto');
+  });
+
   it('handles work from home question', () => {
     const terms = extractSearchTerms('Can I work from home on Fridays?');
     expect(terms).toContain('work from home');
@@ -31,6 +67,28 @@ describe('extractSearchTerms', () => {
     const terms = extractSearchTerms('What health insurance options do we have?');
     expect(terms).toContain('health insurance');
     expect(terms).toContain('medical');
+  });
+
+  // ── Healthcare Synonyms (QA2 regression) ─────────────────────
+
+  it('expands "healthcare" (one word) to synonyms', () => {
+    const terms = extractSearchTerms('What healthcare benefits do we have?');
+    expect(terms).toContain('healthcare');
+    expect(terms).toContain('health insurance');
+    expect(terms).toContain('medical');
+    expect(terms).toContain('health benefits');
+  });
+
+  it('expands "health care" (two words) to synonyms', () => {
+    const terms = extractSearchTerms('What health care options are available?');
+    expect(terms).toContain('health insurance');
+    expect(terms).toContain('medical');
+  });
+
+  it('cross-links healthcare and health insurance', () => {
+    // health insurance should expand to include healthcare
+    const terms = extractSearchTerms('What health insurance do we have?');
+    expect(terms).toContain('healthcare');
   });
 
   it('handles 401k', () => {

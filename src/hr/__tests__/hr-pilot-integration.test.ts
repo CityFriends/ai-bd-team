@@ -867,7 +867,8 @@ describe('handleMessage — DM pilot AI pipeline', () => {
     expect(update).toHaveBeenCalledOnce();
     const blocks = update.calls[0][3];
     const blockJson = JSON.stringify(blocks);
-    expect(blockJson).toContain('send another message');
+    // Thread-first UX: DM responses use thread-aware hint
+    expect(blockJson).toContain('Reply here to continue');
     expect(blockJson).not.toContain('Reply in this thread');
   });
 
