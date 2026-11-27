@@ -349,7 +349,9 @@ export function renderAnswerAsBlocks(
   result: HRAnswerResult & { ok: true },
   options: RenderOptions = {}
 ): BlockKitPayload {
-  const { employeeName = null, messageText = '', isDM = false } = options;
+  const { employeeName = null, messageText = '' } = options;
+  // Note: isDM is kept in RenderOptions interface for future differentiation but
+  // currently unused since thread-first UX uses unified footer text
   const { text: answerText, citations } = result.answer;
 
   // Detect topic for header emoji (question text → citation titles → answer text)
@@ -400,9 +402,9 @@ export function renderAnswerAsBlocks(
   // 6. Follow-up hint (only for grounded answers with citations)
   //    Abstentions have empty citations and should not show this hint.
   if (uniqueSources.length > 0) {
-    const followUpHint = isDM
-      ? '💬 _Have a follow-up? Reply here to continue our conversation._'
-      : '💬 _Have a follow-up question? Reply in this thread to continue the conversation._';
+    // Thread-first UX: same hint for both DM and channel (all responses are threaded)
+    const followUpHint =
+      '💬 _Reply in this thread to continue the conversation. To ask a new question, send a new message._';
     blocks.push(contextBlock(followUpHint));
   }
 

@@ -602,8 +602,9 @@ describe('renderAnswerAsBlocks — follow-up hint', () => {
       'elements' in b ? b.elements.map((e) => ('text' in e ? e.text : '')).join('') : ''
     );
 
-    expect(contextTexts.some((t) => t.includes('follow-up'))).toBe(true);
-    expect(contextTexts.some((t) => t.includes('Reply in this thread'))).toBe(true);
+    // Thread-first UX footer
+    expect(contextTexts.some((t) => t.includes('Reply in this thread to continue'))).toBe(true);
+    expect(contextTexts.some((t) => t.includes('send a new message'))).toBe(true);
   });
 
   it('omits follow-up hint for abstention messages (no citations)', () => {
@@ -618,9 +619,9 @@ describe('renderAnswerAsBlocks — follow-up hint', () => {
       'elements' in b ? b.elements.map((e) => ('text' in e ? e.text : '')).join('') : ''
     );
 
-    // Should NOT contain the follow-up hint
-    expect(contextTexts.some((t) => t.includes('follow-up'))).toBe(false);
-    expect(contextTexts.some((t) => t.includes('Reply in this thread'))).toBe(false);
+    // Should NOT contain the thread-first hint (only shown for grounded answers)
+    expect(contextTexts.some((t) => t.includes('Reply in this thread to continue'))).toBe(false);
+    expect(contextTexts.some((t) => t.includes('send a new message'))).toBe(false);
   });
 
   it('places follow-up hint after sources section', () => {
@@ -639,7 +640,7 @@ describe('renderAnswerAsBlocks — follow-up hint', () => {
     expect(lastContextIndex).toBe(payload.blocks.length - 1);
   });
 
-  it('uses DM-specific hint when isDM=true', () => {
+  it('uses unified thread-first hint for DM (isDM=true)', () => {
     const result = makeResult('You get 20 PTO days per year.', [
       { chunkId: 'a', sourceUrl: 'https://notion.so/pto', title: 'PTO Policy' },
     ]);
@@ -652,12 +653,12 @@ describe('renderAnswerAsBlocks — follow-up hint', () => {
         'elements' in b ? b.elements.map((e) => ('text' in e ? e.text : '')).join('') : ''
       );
 
-    // DM should have different hint text (thread-first UX)
-    expect(contextTexts.some((t) => t.includes('Reply here to continue'))).toBe(true);
-    expect(contextTexts.some((t) => t.includes('Reply in this thread'))).toBe(false);
+    // Thread-first UX: same hint for DM and channel
+    expect(contextTexts.some((t) => t.includes('Reply in this thread to continue'))).toBe(true);
+    expect(contextTexts.some((t) => t.includes('send a new message'))).toBe(true);
   });
 
-  it('uses thread hint when isDM=false (default)', () => {
+  it('uses unified thread-first hint for channel (isDM=false)', () => {
     const result = makeResult('You get 20 PTO days per year.', [
       { chunkId: 'a', sourceUrl: 'https://notion.so/pto', title: 'PTO Policy' },
     ]);
@@ -670,8 +671,8 @@ describe('renderAnswerAsBlocks — follow-up hint', () => {
         'elements' in b ? b.elements.map((e) => ('text' in e ? e.text : '')).join('') : ''
       );
 
-    // Non-DM should have thread hint
-    expect(contextTexts.some((t) => t.includes('Reply in this thread'))).toBe(true);
-    expect(contextTexts.some((t) => t.includes('send another message'))).toBe(false);
+    // Thread-first UX: same hint for DM and channel
+    expect(contextTexts.some((t) => t.includes('Reply in this thread to continue'))).toBe(true);
+    expect(contextTexts.some((t) => t.includes('send a new message'))).toBe(true);
   });
 });

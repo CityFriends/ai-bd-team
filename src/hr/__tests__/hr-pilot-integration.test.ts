@@ -867,9 +867,9 @@ describe('handleMessage — DM pilot AI pipeline', () => {
     expect(update).toHaveBeenCalledOnce();
     const blocks = update.calls[0][3];
     const blockJson = JSON.stringify(blocks);
-    // Thread-first UX: DM responses use thread-aware hint
-    expect(blockJson).toContain('Reply here to continue');
-    expect(blockJson).not.toContain('Reply in this thread');
+    // Thread-first UX: unified hint for all responses
+    expect(blockJson).toContain('Reply in this thread to continue the conversation');
+    expect(blockJson).toContain('send a new message');
   });
 
   it('DM AI gates disabled → placeholder message', async () => {
