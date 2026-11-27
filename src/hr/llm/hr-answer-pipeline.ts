@@ -126,6 +126,79 @@ export interface PipelineOptions {
   conversationHistory?: ConversationTurn[];
 }
 
+// ── Query Augmentation ─────────────────────────────────────
+
+/**
+ * HR topic keywords to extract from conversation context.
+ * When a follow-up question is ambiguous (e.g., "can I carry them over?"),
+ * we inject topic keywords from the prior turn to help retrieval.
+ */
+const TOPIC_KEYWORDS: Array<{ pattern: RegExp; keywords: string[] }> = [
+  { pattern: /\b(pto|paid time off|vacation|time off|days off)\b/i, keywords: ['PTO', 'vacation'] },
+  { pattern: /\b(sick|illness|medical leave)\b/i, keywords: ['sick leave', 'illness'] },
+  { pattern: /\b(parental|maternity|paternity|family leave)\b/i, keywords: ['parental leave'] },
+  { pattern: /\b(remote|work from home|wfh|hybrid)\b/i, keywords: ['remote work', 'WFH'] },
+  { pattern: /\b(benefits|insurance|401k|dental|vision)\b/i, keywords: ['benefits', 'insurance'] },
+  { pattern: /\b(travel|expense|reimburs)\b/i, keywords: ['travel', 'expense'] },
+  { pattern: /\b(onboarding|new hire|orientation)\b/i, keywords: ['onboarding'] },
+  { pattern: /\b(performance|review|evaluation)\b/i, keywords: ['performance', 'review'] },
+  { pattern: /\b(salary|compensation|pay|bonus)\b/i, keywords: ['compensation', 'salary'] },
+  { pattern: /\b(termination|resignation|separation)\b/i, keywords: ['termination', 'separation'] },
+];
+
+/**
+ * Augment a question with topic keywords from conversation context.
+ *
+ * For follow-up questions with pronouns ("can I carry them over?"),
+ * the original question may not contain enough keywords for retrieval.
+ * This function extracts topic keywords from the most recent conversation
+ * turn and appends them to the query for retrieval purposes only.
+ *
+ * The augmented query is NOT shown to the LLM — it's purely for retrieval.
+ * This preserves natural language in the prompt while improving recall.
+ *
+ * Returns the original question if no augmentation is needed.
+ */
+function augmentQueryWithContext(
+  question: string,
+  conversationHistory?: ConversationTurn[]
+): string {
+  // No augmentation if no history
+  if (!conversationHistory || conversationHistory.length === 0) {
+    return question;
+  }
+
+  // Check if the question already has strong topic keywords
+  // If so, no augmentation needed
+  for (const { pattern } of TOPIC_KEYWORDS) {
+    if (pattern.test(question)) {
+      return question; // Question already has topic keywords
+    }
+  }
+
+  // Extract topic keywords from the most recent turn
+  const recentTurn = conversationHistory[conversationHistory.length - 1];
+  const contextText = `${recentTurn.question} ${recentTurn.answer}`;
+
+  const extractedKeywords: string[] = [];
+  for (const { pattern, keywords } of TOPIC_KEYWORDS) {
+    if (pattern.test(contextText)) {
+      extractedKeywords.push(...keywords);
+    }
+  }
+
+  // No augmentation if no topic keywords found in context
+  if (extractedKeywords.length === 0) {
+    return question;
+  }
+
+  // Deduplicate and limit keywords
+  const uniqueKeywords = [...new Set(extractedKeywords)].slice(0, 3);
+
+  // Append keywords to query for retrieval (not visible to LLM)
+  return `${question} [context: ${uniqueKeywords.join(', ')}]`;
+}
+
 /**
  * Execute the full HR answer pipeline for an employee question.
  *
@@ -153,13 +226,21 @@ export async function executeHRPipeline(
   const resolvedOptions: PipelineOptions =
     typeof options === 'string' ? { correlationId: options } : options || {};
   const { correlationId, conversationHistory } = resolvedOptions;
+
+  // 0. Query augmentation: inject topic keywords from conversation context
+  //    This helps retrieval find relevant chunks for follow-up questions
+  //    like "can I carry them over?" when the prior turn was about PTO.
+  //    The augmented query is for retrieval ONLY — the original question
+  //    is used for the LLM prompt to preserve natural language.
+  const augmentedQuery = augmentQueryWithContext(question, conversationHistory);
+
   // 1. Authorized retrieval (feature-gated internally by retrieveForUser)
   let retrieval: RetrievalResult;
   try {
     retrieval = await config.retrieveFn(
       config.readerPool,
       config.signingSecret,
-      question,
+      augmentedQuery,
       slackUserId
     );
   } catch {

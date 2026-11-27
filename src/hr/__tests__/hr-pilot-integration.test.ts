@@ -1396,3 +1396,374 @@ describe('handleMessage — processing indicator', () => {
     expect(reply.calls[0][1]).toContain('PTO is 15 days.');
   });
 });
+
+// ============================================================
+// DM Conversation Context (C8X-107BT-A-QA1 Regression Tests)
+// ============================================================
+
+import { getConversationStore, resetConversationStore } from '../slack/conversation-context.js';
+
+describe('handleMessage — DM conversation context', () => {
+  const DM_CHANNEL = 'D_DM_CONTEXT_TEST';
+  const WORKSPACE_ID = 'T_WORKSPACE_1';
+
+  beforeEach(() => {
+    setEnv({ HR_AI_ENABLED: 'true', HR_LLM_ENABLED: 'true' });
+    resetConversationStore();
+  });
+
+  afterEach(() => {
+    resetConversationStore();
+  });
+
+  it('DM records conversation turn after successful response', async () => {
+    const eventTs = `dm-ctx-${++eventCounter}-${Date.now()}`;
+    const post = mockPost('dm-ack-ctx');
+    const update = mockUpdate();
+
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: DM_CHANNEL,
+      channelType: 'im',
+      text: 'How many PTO days do I get?',
+      eventTs,
+      workspaceId: WORKSPACE_ID,
+      threadTs: eventTs, // Top-level DM uses own ts as thread
+      auth: mockAuth(),
+      post,
+      update,
+      reply: mockReply(),
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    // Verify turn was recorded
+    const store = getConversationStore();
+    const history = store.getContext({
+      workspaceId: WORKSPACE_ID,
+      channelId: DM_CHANNEL,
+      threadTs: eventTs,
+      userId: APPROVED_USER,
+    });
+
+    expect(history).not.toBeNull();
+    expect(history!.length).toBe(1);
+    expect(history![0].question).toContain('PTO days');
+    expect(history![0].answer).toContain('PTO is 15 days');
+  });
+
+  it('DM follow-up uses conversation context from prior turn', async () => {
+    const threadTs = `dm-thread-${++eventCounter}-${Date.now()}`;
+
+    // First turn: Initial question
+    const post1 = mockPost('ack-1');
+    const update1 = mockUpdate();
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: DM_CHANNEL,
+      channelType: 'im',
+      text: 'How many PTO days do I get?',
+      eventTs: `${threadTs}-q1`,
+      workspaceId: WORKSPACE_ID,
+      threadTs,
+      auth: mockAuth(),
+      post: post1,
+      update: update1,
+      reply: mockReply(),
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    // Second turn: Follow-up question
+    const pipelineWithHistory = makePipelineConfig();
+    const post2 = mockPost('ack-2');
+    const update2 = mockUpdate();
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: DM_CHANNEL,
+      channelType: 'im',
+      text: 'Can I carry them over?',
+      eventTs: `${threadTs}-q2`,
+      workspaceId: WORKSPACE_ID,
+      threadTs,
+      auth: mockAuth(),
+      post: post2,
+      update: update2,
+      reply: mockReply(),
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: pipelineWithHistory,
+    });
+
+    // Pipeline should have been called with conversation history
+    expect(pipelineWithHistory.retrieveFn).toHaveBeenCalled();
+
+    // Verify context now has 2 turns
+    const store = getConversationStore();
+    const history = store.getContext({
+      workspaceId: WORKSPACE_ID,
+      channelId: DM_CHANNEL,
+      threadTs,
+      userId: APPROVED_USER,
+    });
+    expect(history).not.toBeNull();
+    expect(history!.length).toBe(2);
+  });
+
+  it('DM posts processing indicator with threadTs for threaded replies', async () => {
+    const parentTs = `dm-parent-${++eventCounter}-${Date.now()}`;
+    const replyTs = `dm-reply-${++eventCounter}-${Date.now()}`;
+
+    // Simulating a threaded reply: threadTs is the parent, eventTs is the reply
+    const post = mockPost('ack-threaded');
+    const update = mockUpdate();
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: DM_CHANNEL,
+      channelType: 'im',
+      text: 'Follow-up in thread',
+      eventTs: replyTs,
+      workspaceId: WORKSPACE_ID,
+      threadTs: parentTs, // Reply points to parent
+      auth: mockAuth(),
+      post,
+      update,
+      reply: mockReply(),
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    // Post should have been called with threadTs
+    expect(post).toHaveBeenCalledOnce();
+    const postArgs = (post as any).mock.calls[0];
+    expect(postArgs[3]).toBe(parentTs); // Fourth arg is threadTs
+  });
+
+  it('DM context is isolated between different users', async () => {
+    const threadTs = `dm-isolate-${++eventCounter}-${Date.now()}`;
+
+    // User 1 asks a question
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: DM_CHANNEL,
+      channelType: 'im',
+      text: 'User 1 question',
+      eventTs: `${threadTs}-u1`,
+      workspaceId: WORKSPACE_ID,
+      threadTs,
+      auth: mockAuth(),
+      post: mockPost(),
+      update: mockUpdate(),
+      reply: mockReply(),
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    const store = getConversationStore();
+
+    // User 1 should have context
+    const user1History = store.getContext({
+      workspaceId: WORKSPACE_ID,
+      channelId: DM_CHANNEL,
+      threadTs,
+      userId: APPROVED_USER,
+    });
+    expect(user1History).not.toBeNull();
+
+    // Different user should NOT have access to User 1's context
+    const user2History = store.getContext({
+      workspaceId: WORKSPACE_ID,
+      channelId: DM_CHANNEL,
+      threadTs,
+      userId: 'UDIFFERENT',
+    });
+    expect(user2History).toBeNull();
+  });
+
+  it('DM context is isolated between different channels', async () => {
+    const threadTs = `dm-chan-isolate-${++eventCounter}-${Date.now()}`;
+    const channel1 = 'D_CHANNEL_1';
+    const channel2 = 'D_CHANNEL_2';
+
+    // Message in channel 1
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: channel1,
+      channelType: 'im',
+      text: 'Question in channel 1',
+      eventTs: `${threadTs}-c1`,
+      workspaceId: WORKSPACE_ID,
+      threadTs,
+      auth: mockAuth(),
+      post: mockPost(),
+      update: mockUpdate(),
+      reply: mockReply(),
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    const store = getConversationStore();
+
+    // Channel 2 should NOT have context from channel 1
+    const channel2History = store.getContext({
+      workspaceId: WORKSPACE_ID,
+      channelId: channel2,
+      threadTs,
+      userId: APPROVED_USER,
+    });
+    expect(channel2History).toBeNull();
+  });
+
+  it('DM keyword search also passes threadTs', async () => {
+    const threadTs = `dm-search-${++eventCounter}-${Date.now()}`;
+    const reply = mockReply();
+    const mockPool = {
+      pool: {
+        query: vi.fn().mockResolvedValue({
+          rows: [
+            {
+              chunk_id: 'test-chunk',
+              page_id: 'test-page',
+              title: 'PTO Policy',
+              heading_path: ['Leave'],
+              content_text: 'PTO content',
+              notion_url: 'https://notion.so/pto',
+              relevance_score: 0.8,
+            },
+          ],
+        }),
+      } as any,
+      query: vi.fn(),
+      end: vi.fn(),
+    };
+
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: DM_CHANNEL,
+      channelType: 'im',
+      text: 'search: PTO policy',
+      eventTs: `${threadTs}-search`,
+      workspaceId: WORKSPACE_ID,
+      threadTs,
+      auth: mockAuth(),
+      post: mockPost(),
+      update: mockUpdate(),
+      reply,
+      readerPool: mockPool,
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    // Reply should have been called with threadTs
+    expect(reply).toHaveBeenCalled();
+    const replyArgs = (reply as any).mock.calls[0];
+    expect(replyArgs[3]).toBe(threadTs); // Fourth arg is threadTs
+  });
+
+  it('DM error response also passes threadTs', async () => {
+    const threadTs = `dm-error-${++eventCounter}-${Date.now()}`;
+    const reply = mockReply();
+    const failingPipeline = makePipelineConfig();
+    (failingPipeline.retrieveFn as any).mockRejectedValue(new Error('DB error'));
+
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: DM_CHANNEL,
+      channelType: 'im',
+      text: 'Question that causes error',
+      eventTs: `${threadTs}-err`,
+      workspaceId: WORKSPACE_ID,
+      threadTs,
+      auth: mockAuth(),
+      post: undefined, // Force legacy reply path
+      update: undefined,
+      reply,
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: failingPipeline,
+    });
+
+    // Error reply should have threadTs
+    expect(reply).toHaveBeenCalled();
+    const replyArgs = (reply as any).mock.calls[0];
+    expect(replyArgs[3]).toBe(threadTs);
+  });
+
+  it('DM without workspaceId still works but does not record context', async () => {
+    const eventTs = `dm-no-ws-${++eventCounter}-${Date.now()}`;
+    const post = mockPost('ack-no-ws');
+    const update = mockUpdate();
+
+    await handleMessage({
+      userId: APPROVED_USER,
+      channelId: DM_CHANNEL,
+      channelType: 'im',
+      text: 'Question without workspace',
+      eventTs,
+      workspaceId: undefined, // No workspace
+      threadTs: eventTs,
+      auth: mockAuth(),
+      post,
+      update,
+      reply: mockReply(),
+      pilotConfig: pilotEnabledWithDM(),
+      pipelineConfig: makePipelineConfig(),
+    });
+
+    // Should still deliver answer
+    expect(update).toHaveBeenCalled();
+    expect(update.calls[0][2]).toContain('PTO is 15 days');
+  });
+});
+
+// ============================================================
+// Private Channel Conversation Context (Regression)
+// ============================================================
+
+describe('handleMessage — private channel conversation context preserved', () => {
+  beforeEach(() => {
+    setEnv({ HR_AI_ENABLED: 'true', HR_LLM_ENABLED: 'true' });
+    resetConversationStore();
+  });
+
+  afterEach(() => {
+    resetConversationStore();
+  });
+
+  it('private channel still records conversation turns', async () => {
+    const eventTs = `chan-ctx-${++eventCounter}-${Date.now()}`;
+    const post = mockPost('chan-ack');
+    const update = mockUpdate();
+
+    await handleMessage({
+      ...makeInput({ post, update }),
+      workspaceId: 'T_WORKSPACE',
+      threadTs: eventTs,
+    });
+
+    const store = getConversationStore();
+    const history = store.getContext({
+      workspaceId: 'T_WORKSPACE',
+      channelId: APPROVED_CHANNEL,
+      threadTs: eventTs,
+      userId: APPROVED_USER,
+    });
+
+    expect(history).not.toBeNull();
+    expect(history!.length).toBe(1);
+  });
+
+  it('private channel posts ack with threadTs', async () => {
+    const threadTs = `chan-thread-${++eventCounter}-${Date.now()}`;
+    const post = mockPost('chan-ack-thread');
+    const update = mockUpdate();
+
+    await handleMessage({
+      ...makeInput({ post, update }),
+      threadTs,
+    });
+
+    // Post should have been called with threadTs
+    expect(post).toHaveBeenCalled();
+    const postArgs = (post as any).mock.calls[0];
+    expect(postArgs[3]).toBe(threadTs);
+  });
+});

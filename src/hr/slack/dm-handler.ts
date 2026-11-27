@@ -36,6 +36,7 @@ import {
 } from '../search/keyword-search.js';
 import {
   getConversationStore,
+  type ConversationTurn,
   type GetContextInput,
   type AddTurnInput,
 } from './conversation-context.js';
@@ -473,7 +474,7 @@ export async function handleMessage(input: HandleMessageInput): Promise<void> {
         try {
           const searchResult = await searchHRKnowledge(input.readerPool.pool, userId, searchQuery);
           const responseText = formatSearchResultsForSlack(searchResult);
-          await reply(channelId, responseText);
+          await reply(channelId, responseText, undefined, threadTs);
 
           if (!isSearchError(searchResult)) {
             // eslint-disable-next-line no-console
@@ -485,7 +486,12 @@ export async function handleMessage(input: HandleMessageInput): Promise<void> {
           const errorMessage = err instanceof Error ? err.message : String(err);
           // eslint-disable-next-line no-console
           console.error('[HR Search DM] Unexpected error:', errorMessage);
-          await reply(channelId, '❌ Search encountered an unexpected error. Please try again.');
+          await reply(
+            channelId,
+            '❌ Search encountered an unexpected error. Please try again.',
+            undefined,
+            threadTs
+          );
         }
         return;
       }
@@ -494,10 +500,11 @@ export async function handleMessage(input: HandleMessageInput): Promise<void> {
       const correlationId = generateCorrelationId();
 
       // ── Post processing indicator ─────────────────────────
+      // Posted in-thread so follow-up replies share the same thread context.
       let ackTs: string | undefined;
       if (post) {
         try {
-          const ackResult = await post(channelId, PROCESSING_INDICATOR_TEXT);
+          const ackResult = await post(channelId, PROCESSING_INDICATOR_TEXT, undefined, threadTs);
           ackTs = ackResult.ts;
         } catch {
           // Acknowledgement failed — continue without it.
@@ -506,10 +513,29 @@ export async function handleMessage(input: HandleMessageInput): Promise<void> {
 
       const tAck = Date.now();
 
+      // ── Conversation Context (DM) ───────────────────────────
+      // Get prior conversation turns for follow-up context.
+      // History provides context to the LLM but does NOT authorize citations.
+      // Fresh retrieval is always performed for each question.
+      let conversationHistory: ConversationTurn[] | undefined;
+      const contextInput: GetContextInput | null =
+        workspaceId && threadTs ? { workspaceId, channelId, threadTs, userId } : null;
+
+      if (contextInput) {
+        const store = getConversationStore();
+        const history = store.getContext(contextInput);
+        if (history && history.length > 0) {
+          conversationHistory = history;
+        }
+      }
+
       try {
         // Run pipeline and name lookup concurrently
         const [result, employeeName] = await Promise.all([
-          executeHRPipeline(pipelineConfig, text, userId, { correlationId }),
+          executeHRPipeline(pipelineConfig, text, userId, {
+            correlationId,
+            conversationHistory,
+          }),
           getEmployeeName
             ? getEmployeeName(userId).catch(() => null as string | null)
             : Promise.resolve(null as string | null),
@@ -545,10 +571,10 @@ export async function handleMessage(input: HandleMessageInput): Promise<void> {
           }
         } else {
           try {
-            await reply(channelId, payload.text, payload.blocks);
+            await reply(channelId, payload.text, payload.blocks, threadTs);
             deliveryOutcome = 'reply_blocks';
           } catch {
-            await reply(channelId, formatPipelineResultForSlack(result));
+            await reply(channelId, formatPipelineResultForSlack(result), undefined, threadTs);
             deliveryOutcome = 'reply_plain';
           }
         }
@@ -559,6 +585,29 @@ export async function handleMessage(input: HandleMessageInput): Promise<void> {
           `[HR Pipeline DM] cid=${correlationId} ack=${tAck - t0}ms pipeline=${tPipeline - tAck}ms total=${tDone - t0}ms` +
             ` outcome=${result.ok ? 'success' : result.code} delivery=${deliveryOutcome}`
         );
+
+        // ── Record Conversation Turn (DM) ───────────────────────────
+        // Store the Q&A for follow-up context. Only recorded if:
+        // - We have workspace/thread context (conversation isolation)
+        // - The response was delivered (not update_failed)
+        // - The pipeline returned a valid response (success or abstention)
+        if (contextInput && deliveryOutcome !== 'update_failed' && result.ok) {
+          try {
+            const store = getConversationStore();
+            const addTurnInput: AddTurnInput = {
+              ...contextInput,
+              question: text,
+              answer: result.answer.text,
+            };
+            store.addTurn(addTurnInput);
+          } catch {
+            // Turn recording failure is non-critical — log but don't fail
+            // eslint-disable-next-line no-console
+            console.error(
+              `[HR Pipeline DM] cid=${correlationId} Failed to record conversation turn`
+            );
+          }
+        }
       } catch (err) {
         const errorMsg =
           'I encountered an issue processing your question. Please try again later or contact your HR team.';
@@ -570,7 +619,7 @@ export async function handleMessage(input: HandleMessageInput): Promise<void> {
           if (ackTs && update) {
             await update(channelId, ackTs, errorMsg);
           } else {
-            await reply(channelId, errorMsg);
+            await reply(channelId, errorMsg, undefined, threadTs);
           }
         } catch {
           // Cannot safely send anything

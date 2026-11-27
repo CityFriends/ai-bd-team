@@ -547,3 +547,157 @@ describe('Conversation context security invariants', () => {
     expect(realQuestion).toContain('Real follow-up');
   });
 });
+
+// ── Query Augmentation Tests (C8X-107BT-A-QA1) ─────────────
+
+describe('Pipeline query augmentation (C8X-107BT-A-QA1)', () => {
+  const mockLLMResponseAug = JSON.stringify({
+    text: 'Yes, up to 5 days can be carried over.',
+    citedChunkIds: ['bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb'],
+  });
+
+  const makeMockTransportAug = (responseText: string) => ({
+    createMessage: vi.fn().mockResolvedValue({
+      content: [{ type: 'text', text: responseText }],
+    }),
+  });
+
+  beforeEach(() => {
+    vi.stubEnv('HR_AI_ENABLED', 'true');
+    vi.stubEnv('HR_LLM_ENABLED', 'true');
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('augments follow-up query with PTO keywords from context', async () => {
+    // Track the query passed to retrieval
+    let capturedQuery: string | undefined;
+    const retrieveFn = vi
+      .fn()
+      .mockImplementation(async (_pool: any, _secret: string, query: string) => {
+        capturedQuery = query;
+        return { chunks: ptoChunks, error: null };
+      });
+
+    const config: HRPipelineConfig = {
+      readerPool: {} as HRReaderPool,
+      signingSecret: 'test-secret',
+      llmConfig: { transport: makeMockTransportAug(mockLLMResponseAug) },
+      retrieveFn,
+    };
+
+    const history: ConversationTurn[] = [
+      {
+        timestamp: Date.now() - 60000,
+        question: 'How many PTO days do I get?',
+        answer: 'Full-time employees receive 20 days of paid time off (PTO) per year.',
+      },
+    ];
+
+    await executeHRPipeline(config, 'Can I carry them over?', 'U123', {
+      conversationHistory: history,
+    });
+
+    // Retrieval should have received augmented query with PTO keywords
+    expect(capturedQuery).toContain('Can I carry them over?');
+    expect(capturedQuery).toContain('[context:');
+    expect(capturedQuery).toMatch(/PTO|vacation/i);
+  });
+
+  it('does not augment query when it already has topic keywords', async () => {
+    let capturedQuery: string | undefined;
+    const retrieveFn = vi
+      .fn()
+      .mockImplementation(async (_pool: any, _secret: string, query: string) => {
+        capturedQuery = query;
+        return { chunks: ptoChunks, error: null };
+      });
+
+    const config: HRPipelineConfig = {
+      readerPool: {} as HRReaderPool,
+      signingSecret: 'test-secret',
+      llmConfig: { transport: makeMockTransportAug(mockLLMResponseAug) },
+      retrieveFn,
+    };
+
+    const history: ConversationTurn[] = [
+      {
+        timestamp: Date.now() - 60000,
+        question: 'How many PTO days do I get?',
+        answer: '20 days.',
+      },
+    ];
+
+    // This query already has "PTO" so no augmentation needed
+    await executeHRPipeline(config, 'Can I carry over unused PTO?', 'U123', {
+      conversationHistory: history,
+    });
+
+    // Retrieval should have received original query without augmentation
+    expect(capturedQuery).toBe('Can I carry over unused PTO?');
+    expect(capturedQuery).not.toContain('[context:');
+  });
+
+  it('does not augment query when no conversation history', async () => {
+    let capturedQuery: string | undefined;
+    const retrieveFn = vi
+      .fn()
+      .mockImplementation(async (_pool: any, _secret: string, query: string) => {
+        capturedQuery = query;
+        return { chunks: ptoChunks, error: null };
+      });
+
+    const config: HRPipelineConfig = {
+      readerPool: {} as HRReaderPool,
+      signingSecret: 'test-secret',
+      llmConfig: { transport: makeMockTransportAug(mockLLMResponseAug) },
+      retrieveFn,
+    };
+
+    // No conversation history
+    await executeHRPipeline(config, 'Can I carry them over?', 'U123');
+
+    // Retrieval should have received original query
+    expect(capturedQuery).toBe('Can I carry them over?');
+  });
+
+  it('extracts keywords from most recent turn only', async () => {
+    let capturedQuery: string | undefined;
+    const retrieveFn = vi
+      .fn()
+      .mockImplementation(async (_pool: any, _secret: string, query: string) => {
+        capturedQuery = query;
+        return { chunks: healthChunks, error: null };
+      });
+
+    const config: HRPipelineConfig = {
+      readerPool: {} as HRReaderPool,
+      signingSecret: 'test-secret',
+      llmConfig: { transport: makeMockTransportAug(mockLLMResponseAug) },
+      retrieveFn,
+    };
+
+    const history: ConversationTurn[] = [
+      {
+        timestamp: Date.now() - 120000,
+        question: 'How many PTO days do I get?', // Earlier turn about PTO
+        answer: '20 days.',
+      },
+      {
+        timestamp: Date.now() - 60000,
+        question: 'What about health insurance?', // Most recent turn about benefits
+        answer: 'FFTC offers comprehensive health insurance.',
+      },
+    ];
+
+    await executeHRPipeline(config, 'What does it cover?', 'U123', {
+      conversationHistory: history,
+    });
+
+    // Should extract keywords from MOST RECENT turn (health insurance)
+    expect(capturedQuery).toContain('[context:');
+    expect(capturedQuery).toMatch(/benefits|insurance/i);
+  });
+});
