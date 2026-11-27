@@ -362,6 +362,13 @@ export async function syncPageContent(
 
     // Insert new chunks with the new content hash
     // Uses page_content_hash to enable version coexistence
+    //
+    // UPSERT SAFETY (C8X-107BT-A-QA3):
+    // Upsert cannot modify existing approved chunks because:
+    // 1. Conflict key includes page_content_hash
+    // 2. Approved chunks have DIFFERENT page_content_hash than newHash
+    // 3. Different hash = no conflict = creates new row
+    // 4. Same hash = idempotent update (blocked by existingChunksForHash check above)
     for (let i = 0; i < chunks.length; i++) {
       await db.from('hr_knowledge_chunks').upsert(
         {
@@ -395,11 +402,15 @@ export async function syncPageContent(
 /**
  * Delete chunks that don't have active approvals.
  *
+ * CONCURRENCY SAFETY (C8X-107BT-A-QA3):
+ * Uses hr_delete_unapproved_chunks PostgreSQL function which performs
+ * the approval query and deletion in a single atomic statement.
+ * This prevents race conditions where an approval could be committed
+ * between querying approvals and deleting chunks.
+ *
  * Preserves chunks for any content hash that has:
  * - A non-revoked approval (revoked_at IS NULL)
- * - A currently effective or future-dated approval
- *
- * Also preserves the new hash being synced (even if not yet approved).
+ * - The new hash being synced (even if not yet approved)
  *
  * This is called during sync to clean up orphaned chunks while
  * preserving approved versions for retrieval.
@@ -409,38 +420,19 @@ async function deleteUnapprovedChunks(
   pageId: string,
   newHash: string
 ): Promise<void> {
-  // Get all content hashes that have active approvals for this page
-  const { data: approvedHashes } = await db
-    .from('hr_page_approvals')
-    .select('approved_content_hash')
-    .eq('knowledge_page_id', pageId)
-    .is('revoked_at', null);
+  // Use atomic PostgreSQL function to prevent race between query and delete
+  // See migration 021 for function definition
+  const { error } = await db.rpc('hr_delete_unapproved_chunks', {
+    p_page_id: pageId,
+    p_new_hash: newHash,
+  });
 
-  const protectedHashes = new Set<string>();
-  protectedHashes.add(newHash); // Always protect the new hash being synced
-
-  for (const approval of approvedHashes || []) {
-    if (approval.approved_content_hash) {
-      protectedHashes.add(approval.approved_content_hash);
-    }
-  }
-
-  // Delete chunks for hashes that are NOT protected
-  // This requires a custom query since Supabase doesn't support NOT IN directly
-  const { data: allChunks } = await db
-    .from('hr_knowledge_chunks')
-    .select('id, page_content_hash')
-    .eq('page_id', pageId);
-
-  const chunksToDelete: string[] = [];
-  for (const chunk of allChunks || []) {
-    if (!protectedHashes.has(chunk.page_content_hash)) {
-      chunksToDelete.push(chunk.id);
-    }
-  }
-
-  if (chunksToDelete.length > 0) {
-    await db.from('hr_knowledge_chunks').delete().in('id', chunksToDelete);
+  if (error) {
+    // Log but don't fail - chunk cleanup is non-critical
+    console.error(
+      `[Notion Sync] Failed to delete unapproved chunks for page ${pageId}:`,
+      error.message
+    );
   }
 }
 

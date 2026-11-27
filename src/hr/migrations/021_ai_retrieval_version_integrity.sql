@@ -1,0 +1,547 @@
+-- ═══════════════════════════════════════════════════════════════════════════
+-- Migration 021: AI Retrieval Version Integrity Fix
+-- ═══════════════════════════════════════════════════════════════════════════
+--
+-- C8X-107BT-A-QA3: Critical fix for AI retrieval to properly respect
+-- approved content versions after sync.
+--
+-- ROOT CAUSE:
+-- hr_retrieve_knowledge_v3 (created in migration 018) validates approvals
+-- against the PAGE's current content_hash:
+--
+--   a.approved_content_hash = p.content_hash  -- BUG: Page-level check
+--
+-- When sync updates a page (p.content_hash → new value), retrieval breaks
+-- even though approved chunks (with old page_content_hash) still exist.
+--
+-- FIX:
+-- Validate approvals against each CHUNK's page_content_hash:
+--
+--   a.approved_content_hash = c.page_content_hash  -- CORRECT: Chunk-level
+--
+-- This matches the pattern used in hr_search_knowledge (migration 017:338-339),
+-- which correctly returns approved content after sync.
+--
+-- BEHAVIORAL CHANGES:
+-- - After sync updates p.content_hash, AI retrieval continues to return
+--   approved chunks (using their page_content_hash for approval matching)
+-- - Unapproved chunks (those with no matching approval) are excluded
+-- - Multiple versions can coexist; only approved versions are retrievable
+--
+-- PRESERVED FUNCTIONALITY:
+-- - Function signature and return type (unchanged)
+-- - Identity token verification (unchanged)
+-- - Date-aware approval filtering (valid_from/valid_until)
+-- - Revocation checks (revoked_at IS NULL)
+-- - Access classification filtering (employee_safe, personalized, hr_restricted)
+-- - Scope matching (employee/onboarding/admin connections)
+-- - Source filtering (approved, non-authoritative unless handbook_pdf)
+-- - Freshness filtering (last_verified_at > NOW() - p_freshness_minutes)
+-- - Relevance ranking (title matches query → higher rank)
+-- - Page-level deduplication (best chunk per page)
+-- - Personalized page audit logging
+-- - RLS and privilege controls (unchanged)
+--
+-- ═══════════════════════════════════════════════════════════════════════════
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- PREFLIGHT VERIFICATION
+-- ═══════════════════════════════════════════════════════════════════════════
+
+DO $$
+DECLARE
+  v_fn_exists boolean;
+  v_hr_policy_date_exists boolean;
+BEGIN
+  RAISE NOTICE '';
+  RAISE NOTICE '═══════════════════════════════════════════════════════════════';
+  RAISE NOTICE 'MIGRATION 021 PREFLIGHT';
+  RAISE NOTICE '═══════════════════════════════════════════════════════════════';
+
+  -- Verify target function exists
+  SELECT EXISTS (
+    SELECT 1 FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname = 'hr_retrieve_knowledge_v3'
+  ) INTO v_fn_exists;
+
+  IF NOT v_fn_exists THEN
+    RAISE EXCEPTION 'PREFLIGHT FAILED: hr_retrieve_knowledge_v3 does not exist';
+  END IF;
+  RAISE NOTICE '✓ hr_retrieve_knowledge_v3 exists';
+
+  -- Verify hr_policy_date exists (required for date-aware filtering)
+  SELECT EXISTS (
+    SELECT 1 FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname = 'hr_policy_date'
+  ) INTO v_hr_policy_date_exists;
+
+  IF NOT v_hr_policy_date_exists THEN
+    RAISE EXCEPTION 'PREFLIGHT FAILED: hr_policy_date does not exist';
+  END IF;
+  RAISE NOTICE '✓ hr_policy_date exists';
+
+  -- Verify chunk table has page_content_hash column
+  IF NOT EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public'
+      AND table_name = 'hr_knowledge_chunks'
+      AND column_name = 'page_content_hash'
+  ) THEN
+    RAISE EXCEPTION 'PREFLIGHT FAILED: hr_knowledge_chunks.page_content_hash column missing';
+  END IF;
+  RAISE NOTICE '✓ hr_knowledge_chunks.page_content_hash exists';
+
+  RAISE NOTICE '';
+  RAISE NOTICE 'PREFLIGHT PASSED - proceeding with migration';
+  RAISE NOTICE '═══════════════════════════════════════════════════════════════';
+END $$;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- RECREATE FUNCTION WITH CHUNK-LEVEL APPROVAL VALIDATION
+-- ═══════════════════════════════════════════════════════════════════════════
+
+CREATE OR REPLACE FUNCTION hr_retrieve_knowledge_v3(
+  p_identity_token TEXT,
+  p_query TEXT,
+  p_freshness_minutes INT DEFAULT 43200,
+  p_limit INT DEFAULT 20
+)
+RETURNS TABLE(
+  content_text TEXT, heading_path TEXT[], first_block_id TEXT,
+  title TEXT, page_url TEXT, notion_page_id TEXT,
+  last_verified_at TIMESTAMPTZ, access_classification TEXT,
+  chunk_id UUID
+)
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public
+AS $fn$
+DECLARE
+  v_secret TEXT;
+  v_parts TEXT[];
+  v_payload_b64 TEXT;
+  v_sig_provided TEXT;
+  v_sig_expected TEXT;
+  v_payload JSONB;
+  v_slack_id TEXT;
+  v_exp BIGINT;
+  v_iat BIGINT;
+  v_now BIGINT;
+  v_employee_id UUID;
+  v_is_active BOOLEAN := false;
+  v_is_admin BOOLEAN;
+  v_access_basis TEXT;
+  v_correlation_id TEXT;
+  v_personalized_page RECORD;
+  v_policy_date DATE;
+BEGIN
+  -- Get current policy date for date-aware approval filtering
+  v_policy_date := hr_policy_date();
+
+  -- ═══════════════════════════════════════════════════════════════════════
+  -- IDENTITY TOKEN VERIFICATION (unchanged from migration 018)
+  -- ═══════════════════════════════════════════════════════════════════════
+
+  -- 1. Get signing secret (only function owner can read this table)
+  SELECT secret_value INTO v_secret
+  FROM public.hr_signing_secrets
+  WHERE secret_name = 'identity_hmac' AND is_active = true
+  LIMIT 1;
+  IF v_secret IS NULL THEN RETURN; END IF;
+
+  -- 2. Parse token: base64_payload.hex_signature
+  v_parts := string_to_array(p_identity_token, '.');
+  IF v_parts IS NULL OR array_length(v_parts, 1) != 2 THEN RETURN; END IF;
+  v_payload_b64 := v_parts[1];
+  v_sig_provided := v_parts[2];
+  IF v_payload_b64 IS NULL OR v_sig_provided IS NULL THEN RETURN; END IF;
+
+  -- 3. Verify HMAC-SHA256 signature
+  BEGIN
+    v_sig_expected := encode(
+      extensions.hmac(decode(v_payload_b64, 'base64'), v_secret::bytea, 'sha256'),
+      'hex'
+    );
+  EXCEPTION WHEN OTHERS THEN RETURN; END;
+
+  IF v_sig_provided != v_sig_expected THEN RETURN; END IF;
+
+  -- 4. Decode payload
+  BEGIN
+    v_payload := convert_from(decode(v_payload_b64, 'base64'), 'UTF8')::jsonb;
+  EXCEPTION WHEN OTHERS THEN RETURN; END;
+
+  v_slack_id := v_payload->>'sub';
+  v_exp := (v_payload->>'exp')::bigint;
+  v_iat := (v_payload->>'iat')::bigint;
+  v_now := extract(epoch FROM now())::bigint;
+
+  IF v_slack_id IS NULL OR v_exp IS NULL OR v_iat IS NULL THEN RETURN; END IF;
+
+  -- 5. Validate: audience and purpose
+  IF v_payload->>'aud' != 'hr_retrieve' THEN RETURN; END IF;
+
+  -- 6. Validate: expiration (30s window)
+  IF v_exp < v_now THEN RETURN; END IF;
+
+  -- 7. Validate: not too old (60s max age)
+  IF v_iat < v_now - 60 THEN RETURN; END IF;
+
+  -- 8. Resolve identity
+  SELECT id INTO v_employee_id
+  FROM public.hr_employees
+  WHERE slack_user_id = v_slack_id AND employment_status = 'active';
+  v_is_active := (v_employee_id IS NOT NULL);
+  v_is_admin := public.hr_is_authorized_admin(v_slack_id);
+
+  IF NOT v_is_active AND NOT v_is_admin THEN RETURN; END IF;
+
+  -- Determine access basis for audit
+  IF v_is_admin THEN v_access_basis := 'admin';
+  ELSIF v_is_active THEN v_access_basis := 'employee';
+  END IF;
+
+  -- Generate a correlation ID for this retrieval batch
+  v_correlation_id := gen_random_uuid()::text;
+
+  -- ═══════════════════════════════════════════════════════════════════════
+  -- TEMP TABLE FOR AUDIT-BEFORE-RETURN PATTERN
+  -- ═══════════════════════════════════════════════════════════════════════
+
+  CREATE TEMP TABLE IF NOT EXISTS _hr_retrieval_results_v3 (
+    content_text TEXT, heading_path TEXT[], first_block_id TEXT,
+    title TEXT, page_url TEXT, notion_page_id TEXT,
+    last_verified_at TIMESTAMPTZ, access_classification TEXT,
+    chunk_id UUID,
+    page_id UUID
+  ) ON COMMIT DROP;
+  TRUNCATE _hr_retrieval_results_v3;
+
+  -- ═══════════════════════════════════════════════════════════════════════
+  -- CHUNK-LEVEL APPROVAL VALIDATION (KEY FIX - Migration 021)
+  -- ═══════════════════════════════════════════════════════════════════════
+  --
+  -- CRITICAL CHANGE: Approval is now validated against EACH CHUNK's
+  -- page_content_hash, not the page's current content_hash.
+  --
+  -- This ensures:
+  -- 1. Approved chunks remain retrievable after sync updates page.content_hash
+  -- 2. Only individually approved chunks are returned
+  -- 3. A matching approval cannot authorize other unapproved chunks
+  --
+  -- Pattern matches hr_search_knowledge (migration 017:338-339):
+  --   JOIN hr_page_approvals a ON a.knowledge_page_id = c.page_id
+  --     AND a.approved_content_hash = c.page_content_hash
+  --
+  -- ═══════════════════════════════════════════════════════════════════════
+
+  INSERT INTO _hr_retrieval_results_v3
+  WITH matching_chunks AS (
+    SELECT
+      c.id AS chunk_id,
+      c.content_text,
+      c.heading_path,
+      c.first_block_id,
+      c.page_content_hash,
+      p.id AS page_id,
+      p.title,
+      p.page_url,
+      p.notion_page_id,
+      p.last_verified_at,
+      p.access_classification,
+      -- RELEVANCE: Check if title contains query (like keyword search's 2x title weight)
+      CASE WHEN LOWER(p.title) LIKE '%' || LOWER(p_query) || '%' THEN true ELSE false END AS title_matches_query,
+      -- Row number for page-level deduplication (best chunk per page)
+      -- Note: We partition by page_id to get one result per page, not per version
+      ROW_NUMBER() OVER (
+        PARTITION BY p.id
+        ORDER BY
+          -- Prefer chunks with query in heading/title context
+          CASE WHEN c.heading_path IS NOT NULL AND array_length(c.heading_path, 1) > 0 THEN 0 ELSE 1 END,
+          c.chunk_index
+      ) AS chunk_rank
+    FROM public.hr_knowledge_chunks c
+    -- ═══════════════════════════════════════════════════════════════════════
+    -- CHUNK-LEVEL APPROVAL JOIN (KEY FIX)
+    -- Only return chunks that have an effective approval for their content hash
+    -- ═══════════════════════════════════════════════════════════════════════
+    JOIN public.hr_page_approvals a ON a.knowledge_page_id = c.page_id
+      AND a.approved_content_hash = c.page_content_hash  -- CHUNK hash, not PAGE hash
+      AND a.revoked_at IS NULL
+      AND a.valid_from <= v_policy_date
+      AND (a.valid_until IS NULL OR a.valid_until >= v_policy_date)
+    JOIN public.hr_knowledge_pages p ON c.page_id = p.id
+    JOIN public.hr_approved_roots ar ON p.approved_root_id = ar.id
+    JOIN public.hr_notion_connections conn ON p.connection_id = conn.id
+    LEFT JOIN public.hr_knowledge_sources s ON p.source_id = s.id
+    WHERE
+      -- Content match
+      c.content_text ILIKE '%' || p_query || '%'
+      -- Standard filters
+      AND p.sync_status = 'synced'
+      AND NOT p.is_excluded
+      AND p.last_verified_at > NOW() - make_interval(mins => p_freshness_minutes)
+      AND conn.is_active
+      AND ar.is_active
+      AND ar.connection_id = conn.id
+      AND p.access_classification = ar.access_classification
+      -- Scope matching
+      AND ((conn.scope = 'employee'   AND p.access_classification = 'employee_safe')
+        OR (conn.scope = 'onboarding' AND p.access_classification = 'personalized')
+        OR (conn.scope = 'admin'      AND p.access_classification = 'hr_restricted'))
+      -- Source filters
+      AND (s.id IS NULL OR s.approval_status = 'approved')
+      AND (s.id IS NULL OR s.is_authoritative = false OR s.source_type = 'handbook_pdf')
+      -- Access control (personalized pages require grant or admin)
+      AND (
+        v_is_admin
+        OR p.access_classification = 'employee_safe'
+        OR (p.access_classification = 'personalized' AND v_is_active
+            AND EXISTS(SELECT 1 FROM public.hr_personal_page_grants g
+              JOIN public.hr_employees ge ON g.employee_id = ge.id
+              WHERE g.knowledge_page_id = p.id AND g.revoked_at IS NULL
+                AND ge.employment_status = 'active' AND g.employee_id = v_employee_id))
+        OR (p.access_classification = 'personalized' AND v_is_active
+            AND EXISTS(SELECT 1 FROM public.hr_personal_page_grants g
+              JOIN public.hr_employees ge ON g.employee_id = ge.id
+              JOIN public.hr_supervisor_assignments sa ON sa.employee_id = g.employee_id
+              WHERE g.knowledge_page_id = p.id AND g.revoked_at IS NULL
+                AND ge.employment_status = 'active'
+                AND sa.supervisor_id = v_employee_id AND sa.revoked_at IS NULL))
+      )
+  ),
+  deduplicated AS (
+    -- Select best chunk per page, ordered by RELEVANCE then freshness
+    SELECT *
+    FROM matching_chunks
+    WHERE chunk_rank = 1  -- Only best chunk per page
+    ORDER BY
+      -- RELEVANCE: Title matches query gets highest priority
+      title_matches_query DESC,
+      -- Freshness as final tiebreaker
+      last_verified_at DESC
+    LIMIT p_limit
+  )
+  SELECT
+    d.content_text, d.heading_path, d.first_block_id,
+    d.title, d.page_url, d.notion_page_id,
+    d.last_verified_at, d.access_classification,
+    d.chunk_id, d.page_id
+  FROM deduplicated d;
+
+  -- ═══════════════════════════════════════════════════════════════════════
+  -- PERSONALIZED PAGE AUDIT (unchanged from migration 018)
+  -- ═══════════════════════════════════════════════════════════════════════
+
+  FOR v_personalized_page IN
+    SELECT DISTINCT r.page_id, r.notion_page_id AS np_id
+    FROM _hr_retrieval_results_v3 r
+    WHERE r.access_classification = 'personalized'
+  LOOP
+    IF v_is_admin THEN
+      v_access_basis := 'admin';
+    ELSIF EXISTS(
+      SELECT 1 FROM public.hr_supervisor_assignments sa
+      WHERE sa.supervisor_id = v_employee_id AND sa.revoked_at IS NULL
+        AND EXISTS(SELECT 1 FROM public.hr_personal_page_grants g
+          WHERE g.knowledge_page_id = v_personalized_page.page_id
+            AND g.employee_id = sa.employee_id AND g.revoked_at IS NULL)
+    ) THEN
+      v_access_basis := 'supervisor';
+    ELSE
+      v_access_basis := 'direct_grant';
+    END IF;
+
+    BEGIN
+      INSERT INTO public.hr_audit_events (
+        event_type, actor_type, actor_id, target_type, target_id,
+        action, outcome, correlation_id, metadata
+      ) VALUES (
+        'PERSONALIZED_RETRIEVAL', 'human', v_slack_id,
+        'knowledge_page', v_personalized_page.page_id::text,
+        'retrieve_personalized', 'success', v_correlation_id,
+        jsonb_build_object('access_basis', v_access_basis,
+                           'notion_page_id', v_personalized_page.np_id)
+      );
+    EXCEPTION WHEN OTHERS THEN
+      -- Audit failure: exclude personalized content (fail-closed)
+      DELETE FROM _hr_retrieval_results_v3 rr
+      WHERE rr.access_classification = 'personalized';
+      RETURN QUERY
+      SELECT r.content_text, r.heading_path, r.first_block_id,
+             r.title, r.page_url, r.notion_page_id,
+             r.last_verified_at, r.access_classification,
+             r.chunk_id
+      FROM _hr_retrieval_results_v3 r;
+      RETURN;
+    END;
+  END LOOP;
+
+  -- Return all results
+  RETURN QUERY
+  SELECT r.content_text, r.heading_path, r.first_block_id,
+         r.title, r.page_url, r.notion_page_id,
+         r.last_verified_at, r.access_classification,
+         r.chunk_id
+  FROM _hr_retrieval_results_v3 r;
+END; $fn$;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- PERMISSIONS (unchanged - reaffirm existing grants)
+-- ═══════════════════════════════════════════════════════════════════════════
+
+REVOKE EXECUTE ON FUNCTION hr_retrieve_knowledge_v3(TEXT, TEXT, INT, INT) FROM anon, authenticated, PUBLIC;
+GRANT EXECUTE ON FUNCTION hr_retrieve_knowledge_v3(TEXT, TEXT, INT, INT) TO service_role, hr_reader;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- POST-MIGRATION VERIFICATION
+-- ═══════════════════════════════════════════════════════════════════════════
+
+DO $$
+DECLARE
+  v_fn_exists boolean;
+  v_has_secdef boolean;
+  v_hr_reader_exec boolean;
+  v_anon_exec boolean;
+  v_auth_exec boolean;
+BEGIN
+  RAISE NOTICE '';
+  RAISE NOTICE '═══════════════════════════════════════════════════════════════';
+  RAISE NOTICE 'MIGRATION 021 VERIFICATION';
+  RAISE NOTICE '═══════════════════════════════════════════════════════════════';
+
+  -- Verify function exists
+  SELECT EXISTS (
+    SELECT 1 FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname = 'hr_retrieve_knowledge_v3'
+  ) INTO v_fn_exists;
+
+  IF v_fn_exists THEN
+    RAISE NOTICE '✓ hr_retrieve_knowledge_v3 exists';
+  ELSE
+    RAISE EXCEPTION '✗ hr_retrieve_knowledge_v3 does not exist';
+  END IF;
+
+  -- Verify SECURITY DEFINER
+  SELECT p.prosecdef INTO v_has_secdef
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public' AND p.proname = 'hr_retrieve_knowledge_v3';
+
+  IF v_has_secdef THEN
+    RAISE NOTICE '✓ SECURITY DEFINER is set';
+  ELSE
+    RAISE EXCEPTION '✗ SECURITY DEFINER is not set';
+  END IF;
+
+  -- Verify permissions
+  SELECT has_function_privilege('hr_reader', 'hr_retrieve_knowledge_v3(TEXT, TEXT, INT, INT)', 'EXECUTE')
+    INTO v_hr_reader_exec;
+  SELECT has_function_privilege('anon', 'hr_retrieve_knowledge_v3(TEXT, TEXT, INT, INT)', 'EXECUTE')
+    INTO v_anon_exec;
+  SELECT has_function_privilege('authenticated', 'hr_retrieve_knowledge_v3(TEXT, TEXT, INT, INT)', 'EXECUTE')
+    INTO v_auth_exec;
+
+  IF v_hr_reader_exec THEN
+    RAISE NOTICE '✓ hr_reader can EXECUTE';
+  ELSE
+    RAISE EXCEPTION '✗ hr_reader cannot EXECUTE';
+  END IF;
+
+  IF NOT v_anon_exec THEN
+    RAISE NOTICE '✓ anon cannot EXECUTE';
+  ELSE
+    RAISE EXCEPTION '✗ anon can EXECUTE (security violation)';
+  END IF;
+
+  IF NOT v_auth_exec THEN
+    RAISE NOTICE '✓ authenticated cannot EXECUTE';
+  ELSE
+    RAISE EXCEPTION '✗ authenticated can EXECUTE (security violation)';
+  END IF;
+
+  RAISE NOTICE '';
+  RAISE NOTICE 'KEY CHANGE:';
+  RAISE NOTICE '  - Approval now validated against CHUNK.page_content_hash';
+  RAISE NOTICE '  - Previously validated against PAGE.content_hash (incorrect)';
+  RAISE NOTICE '  - Approved chunks remain retrievable after sync updates page';
+  RAISE NOTICE '';
+  RAISE NOTICE '✓ Migration 021 verification PASSED';
+  RAISE NOTICE '═══════════════════════════════════════════════════════════════';
+END $$;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- ATOMIC CHUNK DELETION FUNCTION (Concurrency Safety)
+-- ═══════════════════════════════════════════════════════════════════════════
+--
+-- Addresses race condition where an approval can be committed between
+-- querying approvals and deleting chunks in the sync engine.
+--
+-- This function performs both operations in a single atomic statement:
+-- 1. Queries active approvals for the page
+-- 2. Deletes only chunks whose hash is not protected
+--
+-- The DELETE and subquery execute in the same transaction snapshot,
+-- ensuring that any approval committed after the query begins is visible.
+--
+-- Protected hashes:
+-- - The new hash being synced (p_new_hash)
+-- - All content hashes with active (non-revoked) approvals
+--
+-- ═══════════════════════════════════════════════════════════════════════════
+
+CREATE OR REPLACE FUNCTION hr_delete_unapproved_chunks(
+  p_page_id UUID,
+  p_new_hash TEXT
+)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $fn$
+DECLARE
+  v_deleted_count INTEGER;
+BEGIN
+  -- Atomic delete: query approvals and delete in single statement
+  -- This prevents race where approval is committed between query and delete
+  DELETE FROM hr_knowledge_chunks
+  WHERE page_id = p_page_id
+    AND page_content_hash NOT IN (
+      -- Protect the new hash being synced
+      SELECT p_new_hash
+      UNION ALL
+      -- Protect all hashes with active approvals
+      SELECT approved_content_hash
+      FROM hr_page_approvals
+      WHERE knowledge_page_id = p_page_id
+        AND revoked_at IS NULL
+        AND approved_content_hash IS NOT NULL
+    );
+
+  GET DIAGNOSTICS v_deleted_count = ROW_COUNT;
+  RETURN v_deleted_count;
+END;
+$fn$;
+
+-- Grant execute to service_role (sync engine runs as service_role)
+REVOKE EXECUTE ON FUNCTION hr_delete_unapproved_chunks(UUID, TEXT) FROM anon, authenticated, PUBLIC;
+GRANT EXECUTE ON FUNCTION hr_delete_unapproved_chunks(UUID, TEXT) TO service_role;
+
+-- Verify function created
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public' AND p.proname = 'hr_delete_unapproved_chunks'
+  ) THEN
+    RAISE NOTICE '✓ hr_delete_unapproved_chunks created';
+  ELSE
+    RAISE EXCEPTION '✗ hr_delete_unapproved_chunks not created';
+  END IF;
+END $$;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- END OF MIGRATION 021
+-- ═══════════════════════════════════════════════════════════════════════════
