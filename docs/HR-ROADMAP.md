@@ -182,15 +182,26 @@ The `hr_retrieve_knowledge_v3` function validated approvals against `page.conten
 
 ### Remaining Blockers
 
-1. **Production pre-migration verification** — Requires project owner to execute read-only SQL via Supabase SQL Editor
-2. **Migration 021 not authorized** — Awaiting project owner approval
+1. ~~Production pre-migration verification~~ ✓ PASSED (2026-11-28)
+2. ~~Migration 021 authorization~~ ✓ AUTHORIZED (2026-11-28)
+3. **Migration 021 execution** — Awaiting operational safeguard confirmation
+
+### Operational Safeguards Required
+
+| Safeguard | Variable | Required State |
+|-----------|----------|----------------|
+| Sync disabled | `HR_NOTION_SYNC_ENABLED` | NOT `'true'` |
+| Approval actions disabled | `HR_APPROVAL_ACTIONS_ENABLED` | NOT `'true'` |
+| No active transactions | Active connections query | Empty result |
+| Backup available | Supabase dashboard | Latest backup confirmed |
 
 ### Next Steps
 
-1. Execute `scripts/021-pre-migration-verification.sql` via Supabase SQL Editor (READ-ONLY)
-2. Report verification results
-3. Obtain authorization to apply migration 021
-4. Apply migration to production
+1. Verify operational safeguards in Railway HR service configuration
+2. Confirm no active HR transactions immediately before migration
+3. Execute migration 021 via Supabase SQL Editor
+4. Execute post-migration verification
+5. Report results
 
 ---
 
