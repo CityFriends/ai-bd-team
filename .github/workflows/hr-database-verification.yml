@@ -58,8 +58,14 @@ jobs:
 
       - name: Start Supabase Local Database
         run: |
-          supabase init --with-intellij-settings=false || true
-          supabase start --exclude gotrue,realtime,storage-api,imgproxy,inbucket,postgrest,pgadmin-schema-diff,migra,postgres-meta,studio,edge-runtime,logflare,vector,supavisor
+          # Create isolated Supabase project directory to avoid BD Team migrations
+          mkdir -p /tmp/supabase-hr-test
+          cd /tmp/supabase-hr-test
+
+          supabase init --with-intellij-settings=false
+
+          # Start only database (exclude all other services)
+          supabase start --exclude gotrue,realtime,storage-api,imgproxy,inbucket,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor,kong
 
           # Wait for database to be ready
           echo "Waiting for database..."
@@ -72,10 +78,12 @@ jobs:
           done
 
           supabase status
+        working-directory: /tmp
 
       - name: Get Database Connection Info
         id: db
         run: |
+          cd /tmp/supabase-hr-test
           DB_URL=$(supabase status | grep "DB URL" | awk '{print $3}')
           echo "url=$DB_URL" >> $GITHUB_OUTPUT
           echo "Database URL obtained (redacted in logs)"
@@ -617,4 +625,4 @@ jobs:
 
       - name: Stop Supabase
         if: always()
-        run: supabase stop || true
+        run: cd /tmp/supabase-hr-test && supabase stop || true
