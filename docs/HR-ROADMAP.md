@@ -129,13 +129,13 @@ The HR Knowledge System follows this agreed sequence:
 
 ## Phase 5: BT-A Final Verification and Deployment
 
-**Status:** ◐ IMPLEMENTATION_COMPLETE — Pending Database Verification
+**Status:** ◐ CI_VERIFIED — Pending Production Pre-Migration and Authorization
 
 ### Current Workstream
 
 | ID | Description | Commits | Status |
 |----|-------------|---------|--------|
-| C8X-107BT-A-QA3 | Version integrity fix | `70fc6f2`, `7765652`, `4f9f50a` | IMPLEMENTATION_COMPLETE |
+| C8X-107BT-A-QA3 | Version integrity fix | `70fc6f2`, `7765652`, `4f9f50a`, `6e177ea` | CI_VERIFIED |
 
 ### Problem Statement
 
@@ -153,6 +153,7 @@ The `hr_retrieve_knowledge_v3` function validated approvals against `page.conten
 | Concurrency demo | `scripts/021-concurrency-demo.sql` | ✓ Written |
 | TypeScript tests | `src/hr/__tests__/version-integrity-integration.test.ts` | ✓ Written |
 | Architecture doc | `docs/HR-Version-Preservation-Architecture.md` | ✓ Written |
+| CI workflow | `.github/workflows/hr-database-verification.yml` | ✓ Written |
 
 ### Verification Status
 
@@ -161,40 +162,35 @@ The `hr_retrieve_knowledge_v3` function validated approvals against `page.conten
 | TypeScript build | ✓ Passed |
 | ESLint | ✓ No new errors (54 pre-existing) |
 | Unit tests | ✓ 1311 passed |
-| Database integration tests | ⏳ GitHub Actions workflow created |
+| Database integration tests | ✓ 6/6 passed (CI run #46093067525) |
 
-### CI Verification Approach
+### CI Verification Results (2026-11-28)
 
-GitHub Actions workflow created for isolated database testing:
-- **Workflow:** `.github/workflows/hr-database-verification.yml`
-- **Trigger:** Manual dispatch (`workflow_dispatch`)
-- **Environment:** GitHub-hosted Ubuntu runner with Supabase CLI + Docker
-- **Isolation:** Ephemeral local PostgreSQL, no production connection
+**GitHub Actions Run:** [#46093067525](https://github.com/CityFriends/ai-bd-team/actions/runs/46093067525)
+**Commit:** `6e177ea`
+**Environment:** PostgreSQL 15 service container (isolated, no production connection)
 
-### Verification Tests
-
-| Test | Description | Status |
+| Test | Description | Result |
 |------|-------------|--------|
-| Integration Tests (6) | Advisory locks, chunk deletion, approval validation | ⏳ Pending |
-| Concurrency: Sync First | Sync acquires lock before approval | ⏳ Pending |
-| Concurrency: Approval First | Approval acquires lock before sync | ⏳ Pending |
-| Same-Hash Sync | Re-sync preserves approved chunks | ⏳ Pending |
-| Date-Aware PTO | 2026 retrievable, 2027 future-dated | ⏳ Pending |
-| Rollback | Restore pre-021 function | ⏳ Pending |
-| Reapplication | Reapply 021 after rollback | ⏳ Pending |
+| Integration Tests (6) | Advisory locks, chunk deletion, approval validation, immutability | ✓ PASSED |
+| Concurrency: Sync First | Sync deletes unapproved, then approval fails (correct) | ✓ PASSED |
+| Concurrency: Approval First | Approval succeeds, then sync preserves approved (correct) | ✓ PASSED |
+| Same-Hash Sync | Re-sync with same hash preserves chunks | ✓ PASSED |
+| Date-Aware PTO | 2026 retrievable today, 2027 not yet | ✓ PASSED |
+| Rollback | Restore pre-021 function behavior | ✓ EXECUTED |
+| Reapplication | Successfully reapply 021 after rollback | ✓ EXECUTED |
 
-### Blockers
+### Remaining Blockers
 
-1. **GitHub Actions workflow not yet executed** — Requires manual dispatch
-2. **Production pre-migration verification** — Requires project owner to execute read-only SQL
-3. **Migration 021 not authorized** — Awaiting all verification gates
+1. **Production pre-migration verification** — Requires project owner to execute read-only SQL via Supabase SQL Editor
+2. **Migration 021 not authorized** — Awaiting project owner approval
 
 ### Next Steps
 
-1. Run GitHub Actions workflow via manual dispatch
-2. Execute `scripts/021-pre-migration-verification.sql` via Supabase SQL Editor (read-only)
-3. Report verification results
-4. Obtain authorization to apply migration 021
+1. Execute `scripts/021-pre-migration-verification.sql` via Supabase SQL Editor (READ-ONLY)
+2. Report verification results
+3. Obtain authorization to apply migration 021
+4. Apply migration to production
 
 ---
 
