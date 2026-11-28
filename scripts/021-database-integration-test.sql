@@ -170,8 +170,8 @@ BEGIN
   SELECT id INTO v_test_conn_id FROM hr_notion_connections WHERE is_active LIMIT 1;
   SELECT id INTO v_test_root_id FROM hr_approved_roots WHERE is_active LIMIT 1;
 
-  -- Get authorized admin
-  SELECT slack_user_id INTO v_admin_id FROM hr_authorized_admins WHERE is_active LIMIT 1;
+  -- Get bootstrap admin (hr_is_authorized_admin checks hr_bootstrap_admins and hr_user_roles)
+  SELECT slack_user_id INTO v_admin_id FROM hr_bootstrap_admins LIMIT 1;
 
   IF v_test_conn_id IS NULL OR v_test_root_id IS NULL OR v_admin_id IS NULL THEN
     RAISE NOTICE '! SKIPPED: No active connections, roots, or admins found';
