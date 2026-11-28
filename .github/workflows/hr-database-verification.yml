@@ -74,6 +74,45 @@ jobs:
           psql "$DATABASE_URL" -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
           echo "✓ Required extensions installed"
 
+      - name: Create Supabase-Compatible Roles
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hr_test
+        run: |
+          echo "Creating Supabase-compatible roles for migration compatibility..."
+          psql "$DATABASE_URL" <<'EOF'
+          -- Create Supabase standard roles
+          DO $$
+          BEGIN
+            -- service_role: used for backend/admin operations
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'service_role') THEN
+              CREATE ROLE service_role NOLOGIN;
+            END IF;
+
+            -- authenticated: used for authenticated user operations
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticated') THEN
+              CREATE ROLE authenticated NOLOGIN;
+            END IF;
+
+            -- anon: used for anonymous/public operations
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'anon') THEN
+              CREATE ROLE anon NOLOGIN;
+            END IF;
+
+            -- authenticator: Supabase's connection pooler role
+            IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'authenticator') THEN
+              CREATE ROLE authenticator NOLOGIN;
+            END IF;
+          END $$;
+
+          -- Grant necessary permissions
+          GRANT ALL ON SCHEMA public TO service_role;
+          GRANT ALL ON SCHEMA public TO authenticated;
+          GRANT USAGE ON SCHEMA public TO anon;
+
+          SELECT 'Supabase roles created' as status;
+          EOF
+          echo "✓ Supabase-compatible roles created"
+
       - name: Get Database Connection Info
         id: db
         run: |
