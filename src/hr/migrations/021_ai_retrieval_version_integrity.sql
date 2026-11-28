@@ -42,6 +42,12 @@
 -- - Personalized page audit logging
 -- - RLS and privilege controls (unchanged)
 --
+-- CONCURRENCY SAFETY:
+-- - Advisory locks serialize sync and approval operations on the same page
+-- - Lock namespace: hashtext('hr_page_sync') (consistent int4)
+-- - Lock key: hashtext(page_id::text) (unique int4 per page)
+-- - Locks are transaction-scoped (auto-release on commit/rollback)
+--
 -- ═══════════════════════════════════════════════════════════════════════════
 
 -- ═══════════════════════════════════════════════════════════════════════════
@@ -475,15 +481,21 @@ END $$;
 -- ATOMIC CHUNK DELETION FUNCTION (Concurrency Safety)
 -- ═══════════════════════════════════════════════════════════════════════════
 --
--- Addresses race condition where an approval can be committed between
--- querying approvals and deleting chunks in the sync engine.
+-- CONCURRENCY MODEL:
+-- Uses pg_advisory_xact_lock(int, int) to serialize sync and approval
+-- operations on the same page. The lock is released automatically when
+-- the transaction commits or rolls back.
 --
--- This function performs both operations in a single atomic statement:
--- 1. Queries active approvals for the page
--- 2. Deletes only chunks whose hash is not protected
+-- Lock namespace: hashtext('hr_page_sync') (returns int4)
+-- Lock key: hashtext(page_id::text) (returns int4)
 --
--- The DELETE and subquery execute in the same transaction snapshot,
--- ensuring that any approval committed after the query begins is visible.
+-- This prevents race conditions where:
+-- 1. Approval commits between querying approvals and deleting chunks
+-- 2. Two syncs run concurrently on the same page
+--
+-- SCOPE VERIFICATION:
+-- The function verifies that the page exists before proceeding.
+-- This prevents deletion attempts on non-existent pages.
 --
 -- Protected hashes:
 -- - The new hash being synced (p_new_hash)
@@ -502,9 +514,31 @@ SET search_path = public
 AS $fn$
 DECLARE
   v_deleted_count INTEGER;
+  v_page_exists BOOLEAN;
 BEGIN
-  -- Atomic delete: query approvals and delete in single statement
-  -- This prevents race where approval is committed between query and delete
+  -- SCOPE CHECK: Verify page exists
+  SELECT EXISTS (
+    SELECT 1 FROM hr_knowledge_pages WHERE id = p_page_id
+  ) INTO v_page_exists;
+
+  IF NOT v_page_exists THEN
+    -- Page doesn't exist, nothing to delete
+    RETURN 0;
+  END IF;
+
+  -- CONCURRENCY: Acquire advisory lock for this page
+  -- pg_advisory_xact_lock(int, int) requires two INTEGER arguments
+  -- hashtext() returns INTEGER (int4), so this is type-safe
+  -- Lock is transaction-scoped and auto-releases on commit/rollback
+  PERFORM pg_advisory_xact_lock(
+    hashtext('hr_page_sync'),      -- namespace (int4)
+    hashtext(p_page_id::text)      -- key (int4)
+  );
+
+  -- Now holding exclusive lock on this page
+  -- Any concurrent approval or sync on the same page will block
+
+  -- Delete unprotected chunks
   DELETE FROM hr_knowledge_chunks
   WHERE page_id = p_page_id
     AND page_content_hash NOT IN (
@@ -539,6 +573,157 @@ BEGIN
     RAISE NOTICE '✓ hr_delete_unapproved_chunks created';
   ELSE
     RAISE EXCEPTION '✗ hr_delete_unapproved_chunks not created';
+  END IF;
+END $$;
+
+-- ═══════════════════════════════════════════════════════════════════════════
+-- UPDATE APPROVAL FUNCTION WITH ADVISORY LOCKING
+-- ═══════════════════════════════════════════════════════════════════════════
+--
+-- CRITICAL: The approval function must acquire the advisory lock WITHIN
+-- the same transaction that validates content and inserts the approval.
+-- A standalone lock RPC is useless because the lock releases when that
+-- RPC's transaction ends.
+--
+-- This update adds:
+-- 1. Advisory lock acquisition before content validation
+-- 2. Serialization with concurrent sync operations
+--
+-- ═══════════════════════════════════════════════════════════════════════════
+
+CREATE OR REPLACE FUNCTION hr_approve_knowledge_page(
+  p_admin TEXT,
+  p_page_ids UUID[],
+  p_content_hashes TEXT[]
+)
+RETURNS JSONB
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = public
+AS $fn$
+DECLARE
+  v_count INT := 0;
+  v_i INT;
+  v_page_id UUID;
+  v_hash TEXT;
+  v_current_hash TEXT;
+  v_classification TEXT;
+  v_is_excluded BOOLEAN;
+  v_sync_status TEXT;
+  v_sensitivity TEXT;
+BEGIN
+  -- 1. Verify admin authorization
+  IF NOT public.hr_is_authorized_admin(p_admin) THEN
+    RETURN jsonb_build_object('error', 'Not authorized', 'approved', 0);
+  END IF;
+
+  -- 2. Validate input arrays
+  IF p_page_ids IS NULL OR p_content_hashes IS NULL
+     OR array_length(p_page_ids, 1) IS NULL
+     OR array_length(p_page_ids, 1) != array_length(p_content_hashes, 1) THEN
+    RETURN jsonb_build_object('error', 'page_ids and content_hashes must be non-empty arrays of equal length', 'approved', 0);
+  END IF;
+
+  IF array_length(p_page_ids, 1) > 100 THEN
+    RETURN jsonb_build_object('error', 'Maximum 100 pages per approval batch', 'approved', 0);
+  END IF;
+
+  -- 3. Approve each page individually
+  FOR v_i IN 1..array_length(p_page_ids, 1) LOOP
+    v_page_id := p_page_ids[v_i];
+    v_hash := p_content_hashes[v_i];
+
+    -- ═══════════════════════════════════════════════════════════════════
+    -- CONCURRENCY: Acquire advisory lock for this page BEFORE validation
+    -- This serializes with hr_delete_unapproved_chunks in the sync engine
+    -- ═══════════════════════════════════════════════════════════════════
+    PERFORM pg_advisory_xact_lock(
+      hashtext('hr_page_sync'),      -- namespace (int4)
+      hashtext(v_page_id::text)      -- key (int4)
+    );
+
+    -- Fetch current page state (now protected by lock)
+    SELECT content_hash, access_classification, is_excluded, sync_status, sensitivity_watermark
+    INTO v_current_hash, v_classification, v_is_excluded, v_sync_status, v_sensitivity
+    FROM public.hr_knowledge_pages WHERE id = v_page_id;
+
+    -- Skip: page not found
+    IF v_current_hash IS NULL THEN CONTINUE; END IF;
+
+    -- Reject: not employee_safe (personalized uses grants, not approval)
+    IF v_classification != 'employee_safe' THEN CONTINUE; END IF;
+
+    -- Reject: excluded, revoked, quarantined, or sensitivity-watermarked
+    IF v_is_excluded OR v_sync_status IN ('revoked', 'excluded') OR v_sensitivity IS NOT NULL THEN CONTINUE; END IF;
+
+    -- Reject: stale hash (content changed since admin reviewed)
+    IF v_current_hash != v_hash THEN CONTINUE; END IF;
+
+    -- Reject: not yet synced
+    IF v_sync_status != 'synced' THEN CONTINUE; END IF;
+
+    -- ═══════════════════════════════════════════════════════════════════
+    -- IMMUTABILITY CHECK: Verify chunks exist for this content hash
+    -- This ensures we're approving content that actually exists
+    -- ═══════════════════════════════════════════════════════════════════
+    IF NOT EXISTS (
+      SELECT 1 FROM hr_knowledge_chunks
+      WHERE page_id = v_page_id AND page_content_hash = v_hash
+    ) THEN
+      -- Content not synced or was deleted - cannot approve missing content
+      CONTINUE;
+    END IF;
+
+    -- Revoke prior approval for this page (if any)
+    UPDATE public.hr_page_approvals
+    SET revoked_at = NOW(), revoked_by = p_admin
+    WHERE knowledge_page_id = v_page_id AND revoked_at IS NULL;
+
+    -- Create new approval for the current content version
+    INSERT INTO public.hr_page_approvals (knowledge_page_id, approved_content_hash, approved_by)
+    VALUES (v_page_id, v_hash, p_admin)
+    ON CONFLICT (knowledge_page_id, approved_content_hash) DO UPDATE
+      SET revoked_at = NULL, revoked_by = NULL, approved_at = NOW(), approved_by = p_admin;
+
+    -- Audit
+    INSERT INTO public.hr_audit_events (
+      event_type, actor_type, actor_id, target_type, target_id,
+      action, outcome, metadata
+    ) VALUES (
+      'PAGE_APPROVAL', 'human', p_admin, 'knowledge_page', v_page_id::text,
+      'approve_knowledge_page', 'success',
+      jsonb_build_object('content_hash', v_hash)
+    );
+
+    v_count := v_count + 1;
+  END LOOP;
+
+  RETURN jsonb_build_object('error', NULL, 'approved', v_count);
+END; $fn$;
+
+-- Reaffirm permissions (unchanged)
+REVOKE EXECUTE ON FUNCTION hr_approve_knowledge_page(TEXT, UUID[], TEXT[]) FROM anon, authenticated, PUBLIC;
+GRANT EXECUTE ON FUNCTION hr_approve_knowledge_page(TEXT, UUID[], TEXT[]) TO service_role;
+REVOKE EXECUTE ON FUNCTION hr_approve_knowledge_page(TEXT, UUID[], TEXT[]) FROM hr_reader;
+
+-- Verify approval function updated
+DO $$
+DECLARE
+  v_fn_src TEXT;
+BEGIN
+  SELECT prosrc INTO v_fn_src
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public' AND p.proname = 'hr_approve_knowledge_page';
+
+  IF v_fn_src LIKE '%pg_advisory_xact_lock%' THEN
+    RAISE NOTICE '✓ hr_approve_knowledge_page updated with advisory locking';
+  ELSE
+    RAISE EXCEPTION '✗ hr_approve_knowledge_page missing advisory locking';
+  END IF;
+
+  IF v_fn_src LIKE '%hr_knowledge_chunks%' THEN
+    RAISE NOTICE '✓ hr_approve_knowledge_page validates chunk existence';
+  ELSE
+    RAISE EXCEPTION '✗ hr_approve_knowledge_page missing chunk validation';
   END IF;
 END $$;
 
