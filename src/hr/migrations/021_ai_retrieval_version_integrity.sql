@@ -678,8 +678,9 @@ BEGIN
     WHERE knowledge_page_id = v_page_id AND revoked_at IS NULL;
 
     -- Create new approval for the current content version
-    INSERT INTO public.hr_page_approvals (knowledge_page_id, approved_content_hash, approved_by)
-    VALUES (v_page_id, v_hash, p_admin)
+    -- valid_from defaults to current policy date (required NOT NULL after migration 015)
+    INSERT INTO public.hr_page_approvals (knowledge_page_id, approved_content_hash, approved_by, valid_from)
+    VALUES (v_page_id, v_hash, p_admin, hr_policy_date())
     ON CONFLICT (knowledge_page_id, approved_content_hash) DO UPDATE
       SET revoked_at = NULL, revoked_by = NULL, approved_at = NOW(), approved_by = p_admin;
 
