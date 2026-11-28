@@ -1,23 +1,35 @@
 name: HR Database Verification
 
-# Manual dispatch only - does not trigger on push/PR
-# Safe to run against QA branches without affecting main CI/CD
+# Triggers:
+# 1. Push to QA3 branch - runs with hardcoded parameters for migration 021
+# 2. Manual dispatch - for future migrations or re-runs
+#
+# SAFETY:
+# - Does NOT trigger on main, claude/*, or PR events
+# - Does NOT deploy to Railway (no deployment steps)
+# - Uses ONLY isolated runner-hosted Supabase database
+# - Uses ONLY synthetic test fixtures
+# - NO production credentials required or used
 on:
+  push:
+    branches:
+      - 'dev/c8x-107bt-a-qa3-version-preservation'
   workflow_dispatch:
     inputs:
       migration_number:
         description: 'Migration to verify (e.g., 021)'
-        required: true
+        required: false
         default: '021'
+        type: string
       run_concurrency_tests:
         description: 'Run concurrent session tests'
-        required: true
-        default: 'true'
+        required: false
+        default: true
         type: boolean
       run_rollback_test:
         description: 'Test rollback and reapplication'
-        required: true
-        default: 'true'
+        required: false
+        default: true
         type: boolean
 
 env:
@@ -26,8 +38,13 @@ env:
 
 jobs:
   database-verification:
-    name: HR Migration ${{ github.event.inputs.migration_number }} Verification
+    name: HR Migration 021 Verification
     runs-on: ubuntu-latest
+    env:
+      # For push triggers, use hardcoded values; for workflow_dispatch, use inputs
+      MIGRATION_NUM: ${{ github.event.inputs.migration_number || '021' }}
+      RUN_CONCURRENCY: ${{ github.event.inputs.run_concurrency_tests == 'false' && 'false' || 'true' }}
+      RUN_ROLLBACK: ${{ github.event.inputs.run_rollback_test == 'false' && 'false' || 'true' }}
 
     steps:
       - name: Checkout code
@@ -191,7 +208,7 @@ jobs:
           echo "✓ Integration tests passed"
 
       - name: Concurrency Test - Session A (Sync) Before Session B (Approval)
-        if: ${{ github.event.inputs.run_concurrency_tests == 'true' }}
+        if: ${{ env.RUN_CONCURRENCY != 'false' }}
         run: |
           DB_URL="${{ steps.db.outputs.url }}"
 
@@ -250,7 +267,7 @@ jobs:
           EOF
 
       - name: Concurrency Test - Session B (Approval) Before Session A (Sync)
-        if: ${{ github.event.inputs.run_concurrency_tests == 'true' }}
+        if: ${{ env.RUN_CONCURRENCY != 'false' }}
         run: |
           DB_URL="${{ steps.db.outputs.url }}"
 
@@ -463,7 +480,7 @@ jobs:
           psql "$DB_URL" -f scripts/021-post-migration-verification.sql 2>&1 | tee post-migration-results.txt
 
       - name: Test Rollback
-        if: ${{ github.event.inputs.run_rollback_test == 'true' }}
+        if: ${{ env.RUN_ROLLBACK != 'false' }}
         run: |
           DB_URL="${{ steps.db.outputs.url }}"
 
@@ -492,7 +509,7 @@ jobs:
           EOF
 
       - name: Test Reapplication After Rollback
-        if: ${{ github.event.inputs.run_rollback_test == 'true' }}
+        if: ${{ env.RUN_ROLLBACK != 'false' }}
         run: |
           DB_URL="${{ steps.db.outputs.url }}"
 
@@ -525,7 +542,7 @@ jobs:
         run: |
           echo "═══════════════════════════════════════════════════════════════" > test-summary.txt
           echo "HR DATABASE VERIFICATION SUMMARY" >> test-summary.txt
-          echo "Migration: ${{ github.event.inputs.migration_number }}" >> test-summary.txt
+          echo "Migration: ${{ env.MIGRATION_NUM }}" >> test-summary.txt
           echo "Branch: ${{ github.ref_name }}" >> test-summary.txt
           echo "Commit: ${{ github.sha }}" >> test-summary.txt
           echo "Run ID: ${{ github.run_id }}" >> test-summary.txt
