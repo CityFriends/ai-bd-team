@@ -1,7 +1,7 @@
 # C8X-107BT-A-QA3 Database Verification Execution Plan
 
 **Date:** 2026-11-27
-**Status:** PENDING PROJECT OWNER ACTION
+**Status:** GITHUB ACTIONS WORKFLOW CREATED — PENDING EXECUTION
 **Milestone:** C8X-107BT-A-QA3 (AI Retrieval Version Integrity Fix)
 
 ---
@@ -9,6 +9,42 @@
 ## Summary
 
 Migration 021 is implementation complete but requires database verification before deployment authorization. This document outlines the verification requirements and execution options.
+
+---
+
+## Primary Approach: GitHub Actions CI Verification
+
+**Workflow:** `.github/workflows/hr-database-verification.yml`
+
+### Features
+
+- **Manual dispatch** — Does not trigger on push/PR, safe for QA branches
+- **Isolated environment** — GitHub-hosted Ubuntu runner with ephemeral Supabase database
+- **Full schema reproduction** — Applies migrations 001-020 before testing 021
+- **Comprehensive tests** — Integration tests, concurrency, rollback, reapplication
+- **Artifact retention** — Test results saved for 30 days
+
+### Execution Steps
+
+1. Navigate to GitHub Actions tab
+2. Select "HR Database Verification" workflow
+3. Click "Run workflow"
+4. Select branch: `dev/c8x-107bt-a-qa3-version-preservation`
+5. Configure options (all default to true)
+6. Click "Run workflow"
+7. Wait for completion and review artifacts
+
+### Tests Executed
+
+| Test | Description |
+|------|-------------|
+| Integration Tests (6) | Advisory locks, chunk deletion, approval validation, immutability |
+| Concurrency: Sync First | Sync deletes unapproved, then approval fails (correct) |
+| Concurrency: Approval First | Approval succeeds, then sync preserves approved (correct) |
+| Same-Hash Sync | Re-sync with same hash preserves chunks |
+| Date-Aware PTO | 2026 retrievable today, 2027 not yet |
+| Rollback | Restore pre-021 function behavior |
+| Reapplication | Successfully reapply 021 after rollback |
 
 ---
 

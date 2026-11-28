@@ -161,18 +161,38 @@ The `hr_retrieve_knowledge_v3` function validated approvals against `page.conten
 | TypeScript build | ✓ Passed |
 | ESLint | ✓ No new errors (54 pre-existing) |
 | Unit tests | ✓ 1311 passed |
-| Database integration tests | ⚠ NOT EXECUTED — Requires database access |
+| Database integration tests | ⏳ GitHub Actions workflow created |
+
+### CI Verification Approach
+
+GitHub Actions workflow created for isolated database testing:
+- **Workflow:** `.github/workflows/hr-database-verification.yml`
+- **Trigger:** Manual dispatch (`workflow_dispatch`)
+- **Environment:** GitHub-hosted Ubuntu runner with Supabase CLI + Docker
+- **Isolation:** Ephemeral local PostgreSQL, no production connection
+
+### Verification Tests
+
+| Test | Description | Status |
+|------|-------------|--------|
+| Integration Tests (6) | Advisory locks, chunk deletion, approval validation | ⏳ Pending |
+| Concurrency: Sync First | Sync acquires lock before approval | ⏳ Pending |
+| Concurrency: Approval First | Approval acquires lock before sync | ⏳ Pending |
+| Same-Hash Sync | Re-sync preserves approved chunks | ⏳ Pending |
+| Date-Aware PTO | 2026 retrievable, 2027 future-dated | ⏳ Pending |
+| Rollback | Restore pre-021 function | ⏳ Pending |
+| Reapplication | Reapply 021 after rollback | ⏳ Pending |
 
 ### Blockers
 
-1. **Database verification not executed** — Six PostgreSQL integration tests require production or staging database access
-2. **Pre-migration verification not executed** — Requires database access
-3. **Migration 021 not authorized** — Awaiting verification completion
+1. **GitHub Actions workflow not yet executed** — Requires manual dispatch
+2. **Production pre-migration verification** — Requires project owner to execute read-only SQL
+3. **Migration 021 not authorized** — Awaiting all verification gates
 
 ### Next Steps
 
-1. Execute `scripts/021-pre-migration-verification.sql` (read-only)
-2. Execute `scripts/021-database-integration-test.sql` (requires isolated environment)
+1. Run GitHub Actions workflow via manual dispatch
+2. Execute `scripts/021-pre-migration-verification.sql` via Supabase SQL Editor (read-only)
 3. Report verification results
 4. Obtain authorization to apply migration 021
 
@@ -311,4 +331,5 @@ These items require project owner input before work can begin.
 
 | Date | Author | Change |
 |------|--------|--------|
+| 2026-11-27 | Claude Code | Add GitHub Actions CI verification workflow |
 | 2026-11-27 | Claude Code | Initial roadmap creation from Git history and documentation |
