@@ -32,10 +32,6 @@ on:
         default: true
         type: boolean
 
-env:
-  SUPABASE_CLI_VERSION: 1.200.3
-  POSTGRES_VERSION: 15
-
 jobs:
   database-verification:
     name: HR Migration 021 Verification
@@ -46,47 +42,43 @@ jobs:
       RUN_CONCURRENCY: ${{ github.event.inputs.run_concurrency_tests == 'false' && 'false' || 'true' }}
       RUN_ROLLBACK: ${{ github.event.inputs.run_rollback_test == 'false' && 'false' || 'true' }}
 
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hr_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Install Supabase CLI
+      - name: Install PostgreSQL client and extensions
         run: |
-          curl -sSL https://github.com/supabase/cli/releases/download/v${{ env.SUPABASE_CLI_VERSION }}/supabase_${{ env.SUPABASE_CLI_VERSION }}_linux_amd64.deb -o supabase.deb
-          sudo dpkg -i supabase.deb
-          supabase --version
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
 
-      - name: Start Supabase Local Database
+      - name: Setup Database Extensions
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/hr_test
         run: |
-          # Create isolated Supabase project directory to avoid BD Team migrations
-          mkdir -p /tmp/supabase-hr-test
-          cd /tmp/supabase-hr-test
-
-          supabase init --with-intellij-settings=false
-
-          # Start only database (exclude all other services)
-          supabase start --exclude gotrue,realtime,storage-api,imgproxy,inbucket,postgrest,postgres-meta,studio,edge-runtime,logflare,vector,supavisor,kong
-
-          # Wait for database to be ready
-          echo "Waiting for database..."
-          for i in {1..30}; do
-            if supabase status | grep -q "DB URL"; then
-              echo "Database is ready"
-              break
-            fi
-            sleep 2
-          done
-
-          supabase status
-        working-directory: /tmp
+          psql "$DATABASE_URL" -c "CREATE EXTENSION IF NOT EXISTS pgcrypto;"
+          psql "$DATABASE_URL" -c "CREATE EXTENSION IF NOT EXISTS pg_trgm;"
+          echo "✓ Required extensions installed"
 
       - name: Get Database Connection Info
         id: db
         run: |
-          cd /tmp/supabase-hr-test
-          DB_URL=$(supabase status | grep "DB URL" | awk '{print $3}')
-          echo "url=$DB_URL" >> $GITHUB_OUTPUT
-          echo "Database URL obtained (redacted in logs)"
+          echo "url=postgresql://postgres:postgres@localhost:5432/hr_test" >> $GITHUB_OUTPUT
+          echo "Database URL configured"
 
       - name: Apply Base HR Migrations (001-014)
         run: |
@@ -623,6 +615,6 @@ jobs:
             test-summary.txt
           retention-days: 30
 
-      - name: Stop Supabase
+      - name: Cleanup
         if: always()
-        run: cd /tmp/supabase-hr-test && supabase stop || true
+        run: echo "PostgreSQL service container will be automatically cleaned up"
