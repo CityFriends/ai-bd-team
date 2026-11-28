@@ -214,17 +214,25 @@ jobs:
 
           echo "Pre-migration verification complete"
 
-      - name: Apply Migration 021
+      - name: Apply Migration 021 (Transaction-Wrapped)
         run: |
           DB_URL="${{ steps.db.outputs.url }}"
 
           echo "═══════════════════════════════════════════════════════════════"
           echo "Applying Migration 021: AI Retrieval Version Integrity"
+          echo "Using transaction-wrapped production migration script"
           echo "═══════════════════════════════════════════════════════════════"
 
-          psql "$DB_URL" -f src/hr/migrations/021_ai_retrieval_version_integrity.sql -v ON_ERROR_STOP=1
+          # Use the transaction-wrapped production migration
+          psql "$DB_URL" -f scripts/021-production-migration.sql -v ON_ERROR_STOP=1 2>&1 | tee migration-021-output.txt
 
-          echo "✓ Migration 021 applied successfully"
+          # Verify successful completion
+          if grep -q "MIGRATION 021 COMPLETE" migration-021-output.txt; then
+            echo "✓ Migration 021 applied successfully with explicit transaction"
+          else
+            echo "✗ Migration 021 completion message not found"
+            exit 1
+          fi
 
       - name: Run Integration Tests
         id: integration_tests
@@ -643,6 +651,7 @@ jobs:
           name: hr-verification-results-${{ github.run_id }}
           path: |
             pre-migration-results.txt
+            migration-021-output.txt
             integration-test-results.txt
             concurrency-sync-first.txt
             concurrency-approval-first.txt

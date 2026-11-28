@@ -184,7 +184,21 @@ The `hr_retrieve_knowledge_v3` function validated approvals against `page.conten
 
 1. ~~Production pre-migration verification~~ ✓ PASSED (2026-11-28)
 2. ~~Migration 021 authorization~~ ✓ AUTHORIZED (2026-11-28)
-3. **Migration 021 execution** — Awaiting operational safeguard confirmation
+3. ~~Final SQL review~~ ✓ COMPLETE (2026-11-28)
+4. **Migration 021 execution** — Awaiting operational safeguard confirmation
+
+### Residual Risks
+
+| ID | Risk | Severity | Mitigation | Resolution Gate |
+|----|------|----------|------------|-----------------|
+| RISK-01 | Batch approval (`hr_approve_knowledge_page`) revokes ALL non-revoked approvals for a page, including scheduled future policy approvals | Medium | Do NOT use batch approval on pages containing scheduled future policy versions. Use `hr_stage_future_policy` for date-aware workflows. | Document in operational runbook before enabling `HR_APPROVAL_ACTIONS_ENABLED` |
+| RISK-02 | Multi-RPC sync workflow not proven safe against partial chunk insertion failures and concurrent sync operations | Medium | Keep `HR_NOTION_SYNC_ENABLED=false`. CI tests verify individual RPC atomicity but not complete TypeScript workflow. | Full end-to-end sync workflow testing required before enabling sync |
+
+**Operational Restrictions (until risks resolved):**
+- Do NOT enable `HR_NOTION_SYNC_ENABLED`
+- Do NOT enable `HR_APPROVAL_ACTIONS_ENABLED`
+- Do NOT use batch approval on pages with scheduled future versions
+- Do NOT enable background sync or publication jobs
 
 ### Operational Safeguards Required
 
@@ -199,9 +213,10 @@ The `hr_retrieve_knowledge_v3` function validated approvals against `page.conten
 
 1. Verify operational safeguards in Railway HR service configuration
 2. Confirm no active HR transactions immediately before migration
-3. Execute migration 021 via Supabase SQL Editor
+3. Execute transaction-wrapped migration 021 via Supabase SQL Editor
 4. Execute post-migration verification
 5. Report results
+6. Railway deployment authorization (with operational switches disabled)
 
 ---
 
