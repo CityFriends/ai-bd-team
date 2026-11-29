@@ -409,7 +409,7 @@ GRANT EXECUTE ON FUNCTION hr_delete_unapproved_chunks(UUID, TEXT) TO service_rol
 -- ═══════════════════════════════════════════════════════════════════════════
 
 CREATE OR REPLACE FUNCTION hr_approve_knowledge_page(
-  p_slack_user_id TEXT,
+  p_admin TEXT,
   p_page_ids UUID[],
   p_content_hashes TEXT[]
 )
@@ -431,11 +431,11 @@ DECLARE
 BEGIN
   -- Validate admin authorization
   IF NOT EXISTS (
-    SELECT 1 FROM hr_bootstrap_admins WHERE slack_user_id = p_slack_user_id
+    SELECT 1 FROM hr_bootstrap_admins WHERE slack_user_id = p_admin
   ) AND NOT EXISTS (
-    SELECT 1 FROM hr_elevated_admins WHERE slack_user_id = p_slack_user_id AND is_active
+    SELECT 1 FROM hr_elevated_admins WHERE slack_user_id = p_admin AND is_active
   ) THEN
-    RAISE EXCEPTION 'Unauthorized: % is not an HR admin', p_slack_user_id;
+    RAISE EXCEPTION 'Unauthorized: % is not an HR admin', p_admin;
   END IF;
 
   -- Validate array lengths match
@@ -497,7 +497,7 @@ BEGIN
     ) VALUES (
       v_page_id,
       v_content_hash,
-      p_slack_user_id,
+      p_admin,
       hr_policy_date()
     );
 
