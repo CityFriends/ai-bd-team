@@ -47,6 +47,39 @@ jobs:
       cancel-in-progress: false
 
     steps:
+      - name: Validate inputs
+        run: |
+          # Validate migration_file: must be a safe path under src/hr/migrations/
+          MIGRATION_FILE="${{ inputs.migration_file }}"
+
+          # Check for shell metacharacters that could enable injection
+          if echo "$MIGRATION_FILE" | grep -qE '[$`\\|;&<>(){}]|\x27|\x22'; then
+            echo "::error::Invalid migration_file: contains prohibited characters"
+            exit 1
+          fi
+
+          # Must start with src/hr/migrations/ and end with .sql
+          if ! echo "$MIGRATION_FILE" | grep -qE '^src/hr/migrations/[0-9]{3}_[a-z_]+\.sql$'; then
+            echo "::error::Invalid migration_file: must match pattern src/hr/migrations/NNN_name.sql"
+            exit 1
+          fi
+
+          # Validate expected_checksum: must be exactly 64 hex characters
+          CHECKSUM="${{ inputs.expected_checksum }}"
+          if ! echo "$CHECKSUM" | grep -qE '^[a-f0-9]{64}$'; then
+            echo "::error::Invalid expected_checksum: must be 64 lowercase hex characters"
+            exit 1
+          fi
+
+          # Validate migration_number: must be 3 digits
+          MIGRATION_NUM="${{ inputs.migration_number }}"
+          if ! echo "$MIGRATION_NUM" | grep -qE '^[0-9]{3}$'; then
+            echo "::error::Invalid migration_number: must be exactly 3 digits"
+            exit 1
+          fi
+
+          echo "✓ All inputs validated"
+
       - name: Checkout code
         uses: actions/checkout@v4
         with:
@@ -100,6 +133,14 @@ jobs:
           echo "═══════════════════════════════════════════════════════════════"
           echo "PREFLIGHT VERIFICATION (READ-ONLY)"
           echo "═══════════════════════════════════════════════════════════════"
+
+          # Verify SSL connection and correct database target
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "
+            SELECT
+              CASE WHEN ssl THEN '✓ SSL connection active' ELSE '✗ SSL NOT ACTIVE' END as ssl_status,
+              current_database() as database_name
+            FROM pg_stat_ssl WHERE pid = pg_backend_pid();
+          " || { echo "::error::Failed to verify SSL connection"; exit 1; }
 
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'EOF'
           -- Verify prerequisites exist

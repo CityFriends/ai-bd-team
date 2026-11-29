@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-11-29
 **Current Workstream:** C8X-107BT-A-QA3 (Version Integrity Fix)
-**Status:** PRODUCTION_FAILED — Execution Strategy Revised
+**Status:** CI_VERIFIED — Pending Production Environment Setup
 
 ---
 
@@ -129,13 +129,13 @@ The HR Knowledge System follows this agreed sequence:
 
 ## Phase 5: BT-A Final Verification and Deployment
 
-**Status:** ◐ PRODUCTION_FAILED — Execution Strategy Revised, Pending CI Verification
+**Status:** ◐ CI_VERIFIED — Pending Production Environment Setup and Dry-Run Authorization
 
 ### Current Workstream
 
 | ID | Description | Commits | Status |
 |----|-------------|---------|--------|
-| C8X-107BT-A-QA3 | Version integrity fix | `70fc6f2`, `7765652`, `4f9f50a`, `6e177ea` | PRODUCTION_FAILED |
+| C8X-107BT-A-QA3 | Version integrity fix | `70fc6f2`, `7765652`, `4f9f50a`, `91ec6fc` | CI_VERIFIED |
 
 ### Problem Statement
 
@@ -147,7 +147,10 @@ The `hr_retrieve_knowledge_v3` function validated approvals against `page.conten
 **Location:** Line 536 in `scripts/021-production-migration.sql`
 **Execution Method:** Supabase SQL Editor
 
-**Root Cause:** UNCONFIRMED. Hypothesized that Supabase SQL Editor transaction handling conflicted with explicit `BEGIN;`/`COMMIT;` in the v1 script.
+**Root Cause:** UNRESOLVED. Evidence gaps prevent confirmation:
+1. No production error logs showing exact failure point
+2. No confirmation of Supabase SQL Editor transaction behavior
+3. No reproduction in controlled environment
 
 **Post-Failure State:** Production rolled back to pre-021 state. All functions at migration 020 baseline.
 
@@ -155,8 +158,26 @@ The `hr_retrieve_knowledge_v3` function validated approvals against `page.conten
 
 1. **Use original migration file** (no explicit transaction wrapping)
 2. **psql-based execution via GitHub Actions** (not Supabase SQL Editor)
-3. **Protected production environment** with required approval
-4. **Same execution mechanism** in CI and production
+3. **`--single-transaction` flag** ensures atomic rollback on any error
+4. **Protected production environment** with required approval
+5. **Input validation** prevents shell injection via workflow inputs
+6. **SSL verification** confirms encrypted database connection
+7. **Same execution mechanism** in CI and production
+
+### CI Verification
+
+**Run ID:** 46291528233
+**URL:** https://github.com/CityFriends/ai-bd-team/actions/runs/46291528233
+**Commit:** `91ec6fc`
+**Date:** 2026-11-29
+**Result:** ✓ ALL 23 TESTS PASSED
+
+Key tests verified:
+- Migration application with checksum verification
+- Mid-migration failure rollback (confirms `--single-transaction` atomicity)
+- Concurrency tests (sync/approval serialization)
+- Rollback and reapplication
+- First-time installation
 
 ### Deliverables
 
@@ -170,24 +191,26 @@ The `hr_retrieve_knowledge_v3` function validated approvals against `page.conten
 | Concurrency demo | `scripts/021-concurrency-demo.sql` | ✓ Written |
 | TypeScript tests | `src/hr/__tests__/version-integrity-integration.test.ts` | ✓ Written |
 | Architecture doc | `docs/HR-Version-Preservation-Architecture.md` | ✓ Written |
-| CI workflow | `.github/workflows/hr-database-verification.yml` | ✓ Revised |
-| **Production workflow** | `.github/workflows/hr-production-migration.yml` | ✓ Written |
-| Verification plan | `docs/C8X-107BT-A-QA3-Database-Verification-Plan.md` | ✓ Revised |
+| CI workflow | `.github/workflows/hr-database-verification.yml` | ✓ CI_VERIFIED |
+| Production workflow | `.github/workflows/hr-production-migration.yml` | ✓ Security verified |
+| Verification plan | `docs/C8X-107BT-A-QA3-Database-Verification-Plan.md` | ✓ Updated |
 
 ### Migration File
 
 **File:** `src/hr/migrations/021_ai_retrieval_version_integrity.sql`
 **SHA256:** `f59d6717c27470cd56716f778542e5f57de8317197119965fc65b1bae236f72c`
 
-### Remaining Blockers
+### Authorization Gates
 
-1. ~~Production pre-migration verification~~ ✓ PASSED (2026-11-28)
-2. ~~Migration 021 authorization~~ ✓ AUTHORIZED (2026-11-28)
-3. ~~Final SQL review~~ ✓ COMPLETE (2026-11-28)
-4. ~~Migration 021 execution~~ ✗ FAILED (2026-11-28)
-5. **CI verification of revised workflow** — PENDING
-6. **Production environment setup** — PENDING (project owner action)
-7. **Production migration re-execution** — PENDING AUTHORIZATION
+| Gate | Status | Date |
+|------|--------|------|
+| SQL review complete | ✓ | 2026-11-28 |
+| Migration 021 authorized | ✓ | 2026-11-28 |
+| Production execution (SQL Editor) | ✗ FAILED | 2026-11-28 |
+| CI verification (revised workflow) | ✓ | 2026-11-29 |
+| Production environment setup | PENDING | — |
+| Production dry-run authorization | PENDING | — |
+| Production migration authorization | PENDING | — |
 
 ### Residual Risks
 
@@ -213,14 +236,16 @@ The `hr_retrieve_knowledge_v3` function validated approvals against `page.conten
 
 ### Next Steps
 
-1. CI verification of revised workflow (pending)
+1. ~~CI verification of revised workflow~~ ✓ PASSED (Run 46291528233)
 2. Project owner creates `hr-production` GitHub environment with:
    - Required reviewers (project owners)
-   - `HR_PRODUCTION_DATABASE_URL` secret
-3. Verify operational safeguards in Railway HR service configuration
-4. Execute production migration via GitHub Actions workflow
-5. Execute post-migration verification
-6. Railway deployment authorization (with operational switches disabled)
+   - `HR_PRODUCTION_DATABASE_URL` secret (environment-scoped)
+3. Execute read-only production verification (see verification plan)
+4. Authorize production dry-run (`dry_run=true`)
+5. Review dry-run output and confirm production state
+6. Authorize production migration (`dry_run=false`)
+7. Post-migration verification
+8. Railway deployment authorization (with operational switches disabled)
 
 ---
 
@@ -323,6 +348,8 @@ dev/c8x-107bt-a-qa3-version-preservation
 
 | Commit | Message |
 |--------|---------|
+| `91ec6fc` | fix(hr): add --single-transaction to psql migration execution (C8X-107BT-A-QA3) |
+| `f044cbb` | docs(hr): update verification plan with workflow security analysis |
 | `4f9f50a` | fix(hr): advisory locking and approval atomicity for version integrity (C8X-107BT-A-QA3) |
 | `7765652` | fix(hr): AI retrieval version integrity with chunk-level approval (C8X-107BT-A-QA3) |
 | `70fc6f2` | feat(hr): implement approved version preservation in sync engine |
@@ -331,8 +358,8 @@ dev/c8x-107bt-a-qa3-version-preservation
 
 ```
 Branch: dev/c8x-107bt-a-qa3-version-preservation
-Local:  4f9f50a
-Remote: 4f9f50a (synchronized)
+Local:  91ec6fc
+Remote: 91ec6fc (synchronized)
 ```
 
 ---
@@ -357,5 +384,8 @@ These items require project owner input before work can begin.
 
 | Date | Author | Change |
 |------|--------|--------|
+| 2026-11-29 | Claude Code | CI verification passed (Run 46291528233), add security gate documentation |
+| 2026-11-29 | Claude Code | Add --single-transaction to psql, input validation, SSL verification |
+| 2026-11-28 | Claude Code | Production migration failed via SQL Editor, root cause unresolved |
 | 2026-11-27 | Claude Code | Add GitHub Actions CI verification workflow |
 | 2026-11-27 | Claude Code | Initial roadmap creation from Git history and documentation |

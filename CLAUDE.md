@@ -60,7 +60,7 @@ A milestone must not be reported as closed until its acceptance criteria and doc
 | C8X-107BS | Keyword search with relevance tuning | DEPLOYED |
 | C8X-107BT | Conversational follow-ups | DEPLOYED |
 | C8X-107BT-A | DM pilot (private channel conversations) | DEPLOYED |
-| C8X-107BT-A-QA3 | Version integrity fix | IMPLEMENTATION_COMPLETE |
+| C8X-107BT-A-QA3 | Version integrity fix | CI_VERIFIED |
 | C8X-107BT-B | Channel questions and @mentions | NOT_STARTED |
 
 ## Operational Safety
