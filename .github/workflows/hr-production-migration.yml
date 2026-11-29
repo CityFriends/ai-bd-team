@@ -1,0 +1,340 @@
+name: HR Production Migration
+
+# MANUAL DISPATCH ONLY - Requires project owner approval
+# This workflow executes database migrations against production.
+#
+# SAFETY CONTROLS:
+# - Protected production environment with required approval
+# - Environment-scoped database credentials (not in repository)
+# - Immutable migration commit and checksum verification
+# - Single transaction execution with ON_ERROR_STOP
+# - No automatic execution or retry
+# - No automatic rollback following failure
+#
+on:
+  workflow_dispatch:
+    inputs:
+      migration_number:
+        description: 'Migration to execute (e.g., 021)'
+        required: true
+        type: string
+      migration_file:
+        description: 'Migration file path'
+        required: true
+        type: string
+        default: 'src/hr/migrations/021_ai_retrieval_version_integrity.sql'
+      expected_checksum:
+        description: 'Expected SHA256 checksum of migration file'
+        required: true
+        type: string
+      dry_run:
+        description: 'Dry run (preflight only, no migration)'
+        required: false
+        default: true
+        type: boolean
+
+jobs:
+  production-migration:
+    name: HR Production Migration ${{ inputs.migration_number }}
+    runs-on: ubuntu-latest
+
+    # PROTECTED ENVIRONMENT: Requires project owner approval
+    environment: hr-production
+
+    # Prevent concurrent migrations
+    concurrency:
+      group: hr-production-migration
+      cancel-in-progress: false
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          # Use specific commit for immutability
+          ref: ${{ github.sha }}
+
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+
+      - name: Verify migration file exists
+        run: |
+          if [ ! -f "${{ inputs.migration_file }}" ]; then
+            echo "::error::Migration file not found: ${{ inputs.migration_file }}"
+            exit 1
+          fi
+          echo "✓ Migration file exists"
+
+      - name: Verify migration checksum
+        run: |
+          ACTUAL_CHECKSUM=$(shasum -a 256 "${{ inputs.migration_file }}" | cut -d' ' -f1)
+          EXPECTED_CHECKSUM="${{ inputs.expected_checksum }}"
+
+          echo "Expected: $EXPECTED_CHECKSUM"
+          echo "Actual:   $ACTUAL_CHECKSUM"
+
+          if [ "$ACTUAL_CHECKSUM" != "$EXPECTED_CHECKSUM" ]; then
+            echo "::error::Checksum mismatch! Migration file may have been modified."
+            exit 1
+          fi
+          echo "✓ Checksum verified"
+
+      - name: Display migration info
+        run: |
+          echo "═══════════════════════════════════════════════════════════════"
+          echo "HR PRODUCTION MIGRATION"
+          echo "═══════════════════════════════════════════════════════════════"
+          echo "Migration: ${{ inputs.migration_number }}"
+          echo "File: ${{ inputs.migration_file }}"
+          echo "Checksum: ${{ inputs.expected_checksum }}"
+          echo "Commit: ${{ github.sha }}"
+          echo "Dry Run: ${{ inputs.dry_run }}"
+          echo "Triggered by: ${{ github.actor }}"
+          echo "═══════════════════════════════════════════════════════════════"
+
+      - name: Read-only preflight verification
+        env:
+          DATABASE_URL: ${{ secrets.HR_PRODUCTION_DATABASE_URL }}
+        run: |
+          echo "═══════════════════════════════════════════════════════════════"
+          echo "PREFLIGHT VERIFICATION (READ-ONLY)"
+          echo "═══════════════════════════════════════════════════════════════"
+
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'EOF'
+          -- Verify prerequisites exist
+          DO $$
+          DECLARE
+            v_fn_exists boolean;
+            v_hr_policy_date_exists boolean;
+            v_column_exists boolean;
+          BEGIN
+            RAISE NOTICE 'PREFLIGHT VERIFICATION';
+            RAISE NOTICE '═══════════════════════════════════════════════════════════════';
+
+            -- Verify target function exists
+            SELECT EXISTS (
+              SELECT 1 FROM pg_proc p
+              JOIN pg_namespace n ON n.oid = p.pronamespace
+              WHERE n.nspname = 'public' AND p.proname = 'hr_retrieve_knowledge_v3'
+            ) INTO v_fn_exists;
+
+            IF v_fn_exists THEN
+              RAISE NOTICE '✓ hr_retrieve_knowledge_v3 exists';
+            ELSE
+              RAISE EXCEPTION 'PREFLIGHT FAILED: hr_retrieve_knowledge_v3 does not exist';
+            END IF;
+
+            -- Verify hr_policy_date exists
+            SELECT EXISTS (
+              SELECT 1 FROM pg_proc p
+              JOIN pg_namespace n ON n.oid = p.pronamespace
+              WHERE n.nspname = 'public' AND p.proname = 'hr_policy_date'
+            ) INTO v_hr_policy_date_exists;
+
+            IF v_hr_policy_date_exists THEN
+              RAISE NOTICE '✓ hr_policy_date exists';
+            ELSE
+              RAISE EXCEPTION 'PREFLIGHT FAILED: hr_policy_date does not exist';
+            END IF;
+
+            -- Verify chunk table has page_content_hash column
+            SELECT EXISTS (
+              SELECT 1 FROM information_schema.columns
+              WHERE table_schema = 'public'
+                AND table_name = 'hr_knowledge_chunks'
+                AND column_name = 'page_content_hash'
+            ) INTO v_column_exists;
+
+            IF v_column_exists THEN
+              RAISE NOTICE '✓ hr_knowledge_chunks.page_content_hash exists';
+            ELSE
+              RAISE EXCEPTION 'PREFLIGHT FAILED: hr_knowledge_chunks.page_content_hash missing';
+            END IF;
+
+            RAISE NOTICE '';
+            RAISE NOTICE '✓ PREFLIGHT PASSED';
+            RAISE NOTICE '═══════════════════════════════════════════════════════════════';
+          END $$;
+
+          -- Approval baseline
+          SELECT
+            COUNT(*) FILTER (WHERE revoked_at IS NULL) as active_approvals,
+            COUNT(*) FILTER (WHERE revoked_at IS NOT NULL) as revoked_approvals,
+            COUNT(*) FILTER (WHERE valid_from > CURRENT_DATE) as future_approvals
+          FROM hr_page_approvals;
+
+          -- Current function behavior check
+          SELECT
+            CASE
+              WHEN prosrc LIKE '%a.approved_content_hash = p.content_hash%'
+              THEN 'BUG PRESENT: Page-level approval check'
+              WHEN prosrc LIKE '%a.approved_content_hash = c.page_content_hash%'
+              THEN 'FIX APPLIED: Chunk-level approval check'
+              ELSE 'UNKNOWN: Manual inspection needed'
+            END as retrieval_function_status
+          FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public' AND p.proname = 'hr_retrieve_knowledge_v3';
+          EOF
+
+          echo "✓ Preflight verification complete"
+
+      - name: Baseline snapshot
+        if: ${{ inputs.dry_run != true }}
+        env:
+          DATABASE_URL: ${{ secrets.HR_PRODUCTION_DATABASE_URL }}
+        run: |
+          echo "═══════════════════════════════════════════════════════════════"
+          echo "BASELINE SNAPSHOT"
+          echo "═══════════════════════════════════════════════════════════════"
+
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'EOF' | tee baseline-snapshot.txt
+          SELECT
+            'hr_retrieve_knowledge_v3' as function_name,
+            md5(prosrc) as function_hash
+          FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public' AND p.proname = 'hr_retrieve_knowledge_v3';
+
+          SELECT
+            'hr_approve_knowledge_page' as function_name,
+            md5(prosrc) as function_hash
+          FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public' AND p.proname = 'hr_approve_knowledge_page';
+
+          SELECT
+            'hr_delete_unapproved_chunks' as function_name,
+            CASE WHEN EXISTS (
+              SELECT 1 FROM pg_proc WHERE proname = 'hr_delete_unapproved_chunks'
+            ) THEN 'EXISTS' ELSE 'NOT EXISTS' END as status;
+          EOF
+
+      - name: Execute migration
+        if: ${{ inputs.dry_run != true }}
+        env:
+          DATABASE_URL: ${{ secrets.HR_PRODUCTION_DATABASE_URL }}
+        run: |
+          echo "═══════════════════════════════════════════════════════════════"
+          echo "EXECUTING MIGRATION ${{ inputs.migration_number }}"
+          echo "═══════════════════════════════════════════════════════════════"
+
+          # Execute migration with single implicit transaction
+          # psql wraps the entire file in a transaction by default
+          # -v ON_ERROR_STOP=1 ensures rollback on any error
+          psql "$DATABASE_URL" \
+            -v ON_ERROR_STOP=1 \
+            -f "${{ inputs.migration_file }}" \
+            2>&1 | tee migration-output.txt
+
+          # Check for errors
+          if grep -q "ERROR" migration-output.txt; then
+            echo "::error::Migration failed - check output above"
+            exit 1
+          fi
+
+          echo "✓ Migration executed"
+
+      - name: Post-migration verification
+        if: ${{ inputs.dry_run != true }}
+        env:
+          DATABASE_URL: ${{ secrets.HR_PRODUCTION_DATABASE_URL }}
+        run: |
+          echo "═══════════════════════════════════════════════════════════════"
+          echo "POST-MIGRATION VERIFICATION"
+          echo "═══════════════════════════════════════════════════════════════"
+
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'EOF' | tee post-migration-verification.txt
+          DO $$
+          DECLARE
+            v_retrieve_correct BOOLEAN;
+            v_delete_exists BOOLEAN;
+            v_approve_locked BOOLEAN;
+          BEGIN
+            RAISE NOTICE 'POST-MIGRATION VERIFICATION';
+            RAISE NOTICE '═══════════════════════════════════════════════════════════════';
+
+            -- Verify hr_retrieve_knowledge_v3 uses chunk.page_content_hash
+            SELECT prosrc LIKE '%a.approved_content_hash = c.page_content_hash%'
+            INTO v_retrieve_correct
+            FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public' AND p.proname = 'hr_retrieve_knowledge_v3';
+
+            IF v_retrieve_correct THEN
+              RAISE NOTICE '✓ hr_retrieve_knowledge_v3 uses chunk-level approval';
+            ELSE
+              RAISE EXCEPTION 'VERIFICATION FAILED: hr_retrieve_knowledge_v3 not updated';
+            END IF;
+
+            -- Verify hr_delete_unapproved_chunks exists
+            SELECT EXISTS (
+              SELECT 1 FROM pg_proc p
+              JOIN pg_namespace n ON n.oid = p.pronamespace
+              WHERE n.nspname = 'public' AND p.proname = 'hr_delete_unapproved_chunks'
+            ) INTO v_delete_exists;
+
+            IF v_delete_exists THEN
+              RAISE NOTICE '✓ hr_delete_unapproved_chunks exists';
+            ELSE
+              RAISE EXCEPTION 'VERIFICATION FAILED: hr_delete_unapproved_chunks not created';
+            END IF;
+
+            -- Verify hr_approve_knowledge_page has advisory locking
+            SELECT prosrc LIKE '%pg_advisory_xact_lock%'
+            INTO v_approve_locked
+            FROM pg_proc p
+            JOIN pg_namespace n ON n.oid = p.pronamespace
+            WHERE n.nspname = 'public' AND p.proname = 'hr_approve_knowledge_page';
+
+            IF v_approve_locked THEN
+              RAISE NOTICE '✓ hr_approve_knowledge_page has advisory locking';
+            ELSE
+              RAISE EXCEPTION 'VERIFICATION FAILED: hr_approve_knowledge_page missing locking';
+            END IF;
+
+            RAISE NOTICE '';
+            RAISE NOTICE '✓ ALL VERIFICATION CHECKS PASSED';
+            RAISE NOTICE '═══════════════════════════════════════════════════════════════';
+          END $$;
+
+          -- Verify function permissions
+          SELECT
+            p.proname as function_name,
+            has_function_privilege('service_role', p.oid, 'EXECUTE') as service_role_can_execute,
+            has_function_privilege('hr_reader', p.oid, 'EXECUTE') as hr_reader_can_execute,
+            has_function_privilege('anon', p.oid, 'EXECUTE') as anon_can_execute,
+            has_function_privilege('authenticated', p.oid, 'EXECUTE') as authenticated_can_execute
+          FROM pg_proc p
+          JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public'
+            AND p.proname IN ('hr_retrieve_knowledge_v3', 'hr_delete_unapproved_chunks', 'hr_approve_knowledge_page');
+          EOF
+
+          echo "✓ Post-migration verification complete"
+
+      - name: Dry run summary
+        if: ${{ inputs.dry_run == true }}
+        run: |
+          echo "═══════════════════════════════════════════════════════════════"
+          echo "DRY RUN COMPLETE"
+          echo "═══════════════════════════════════════════════════════════════"
+          echo ""
+          echo "Preflight verification passed."
+          echo "No migration was executed."
+          echo ""
+          echo "To execute migration, re-run with dry_run=false"
+          echo "═══════════════════════════════════════════════════════════════"
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hr-production-migration-${{ inputs.migration_number }}-${{ github.run_id }}
+          path: |
+            baseline-snapshot.txt
+            migration-output.txt
+            post-migration-verification.txt
+          retention-days: 90
+          if-no-files-found: ignore

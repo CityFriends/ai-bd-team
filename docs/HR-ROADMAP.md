@@ -1,8 +1,8 @@
 # HR Knowledge System Roadmap
 
-**Last Updated:** 2026-11-27
+**Last Updated:** 2026-11-29
 **Current Workstream:** C8X-107BT-A-QA3 (Version Integrity Fix)
-**Status:** IMPLEMENTATION_COMPLETE — Pending Database Verification
+**Status:** PRODUCTION_FAILED — Execution Strategy Revised
 
 ---
 
@@ -129,17 +129,34 @@ The HR Knowledge System follows this agreed sequence:
 
 ## Phase 5: BT-A Final Verification and Deployment
 
-**Status:** ◐ CI_VERIFIED — Pending Production Pre-Migration and Authorization
+**Status:** ◐ PRODUCTION_FAILED — Execution Strategy Revised, Pending CI Verification
 
 ### Current Workstream
 
 | ID | Description | Commits | Status |
 |----|-------------|---------|--------|
-| C8X-107BT-A-QA3 | Version integrity fix | `70fc6f2`, `7765652`, `4f9f50a`, `6e177ea` | CI_VERIFIED |
+| C8X-107BT-A-QA3 | Version integrity fix | `70fc6f2`, `7765652`, `4f9f50a`, `6e177ea` | PRODUCTION_FAILED |
 
 ### Problem Statement
 
 The `hr_retrieve_knowledge_v3` function validated approvals against `page.content_hash` instead of `chunk.page_content_hash`, causing approved content to disappear when pages were re-synced.
+
+### Production Failure (2026-11-28)
+
+**Error:** `ERROR 42883: function "hr_delete_unapproved_chunks(UUID, TEXT)" does not exist`
+**Location:** Line 536 in `scripts/021-production-migration.sql`
+**Execution Method:** Supabase SQL Editor
+
+**Root Cause:** UNCONFIRMED. Hypothesized that Supabase SQL Editor transaction handling conflicted with explicit `BEGIN;`/`COMMIT;` in the v1 script.
+
+**Post-Failure State:** Production rolled back to pre-021 state. All functions at migration 020 baseline.
+
+### Revised Execution Strategy (2026-11-29)
+
+1. **Use original migration file** (no explicit transaction wrapping)
+2. **psql-based execution via GitHub Actions** (not Supabase SQL Editor)
+3. **Protected production environment** with required approval
+4. **Same execution mechanism** in CI and production
 
 ### Deliverables
 
@@ -153,39 +170,24 @@ The `hr_retrieve_knowledge_v3` function validated approvals against `page.conten
 | Concurrency demo | `scripts/021-concurrency-demo.sql` | ✓ Written |
 | TypeScript tests | `src/hr/__tests__/version-integrity-integration.test.ts` | ✓ Written |
 | Architecture doc | `docs/HR-Version-Preservation-Architecture.md` | ✓ Written |
-| CI workflow | `.github/workflows/hr-database-verification.yml` | ✓ Written |
+| CI workflow | `.github/workflows/hr-database-verification.yml` | ✓ Revised |
+| **Production workflow** | `.github/workflows/hr-production-migration.yml` | ✓ Written |
+| Verification plan | `docs/C8X-107BT-A-QA3-Database-Verification-Plan.md` | ✓ Revised |
 
-### Verification Status
+### Migration File
 
-| Check | Result |
-|-------|--------|
-| TypeScript build | ✓ Passed |
-| ESLint | ✓ No new errors (54 pre-existing) |
-| Unit tests | ✓ 1311 passed |
-| Database integration tests | ✓ 6/6 passed (CI run #46093067525) |
-
-### CI Verification Results (2026-11-28)
-
-**GitHub Actions Run:** [#46093067525](https://github.com/CityFriends/ai-bd-team/actions/runs/46093067525)
-**Commit:** `6e177ea`
-**Environment:** PostgreSQL 15 service container (isolated, no production connection)
-
-| Test | Description | Result |
-|------|-------------|--------|
-| Integration Tests (6) | Advisory locks, chunk deletion, approval validation, immutability | ✓ PASSED |
-| Concurrency: Sync First | Sync deletes unapproved, then approval fails (correct) | ✓ PASSED |
-| Concurrency: Approval First | Approval succeeds, then sync preserves approved (correct) | ✓ PASSED |
-| Same-Hash Sync | Re-sync with same hash preserves chunks | ✓ PASSED |
-| Date-Aware PTO | 2026 retrievable today, 2027 not yet | ✓ PASSED |
-| Rollback | Restore pre-021 function behavior | ✓ EXECUTED |
-| Reapplication | Successfully reapply 021 after rollback | ✓ EXECUTED |
+**File:** `src/hr/migrations/021_ai_retrieval_version_integrity.sql`
+**SHA256:** `f59d6717c27470cd56716f778542e5f57de8317197119965fc65b1bae236f72c`
 
 ### Remaining Blockers
 
 1. ~~Production pre-migration verification~~ ✓ PASSED (2026-11-28)
 2. ~~Migration 021 authorization~~ ✓ AUTHORIZED (2026-11-28)
 3. ~~Final SQL review~~ ✓ COMPLETE (2026-11-28)
-4. **Migration 021 execution** — Awaiting operational safeguard confirmation
+4. ~~Migration 021 execution~~ ✗ FAILED (2026-11-28)
+5. **CI verification of revised workflow** — PENDING
+6. **Production environment setup** — PENDING (project owner action)
+7. **Production migration re-execution** — PENDING AUTHORIZATION
 
 ### Residual Risks
 
@@ -211,11 +213,13 @@ The `hr_retrieve_knowledge_v3` function validated approvals against `page.conten
 
 ### Next Steps
 
-1. Verify operational safeguards in Railway HR service configuration
-2. Confirm no active HR transactions immediately before migration
-3. Execute transaction-wrapped migration 021 via Supabase SQL Editor
-4. Execute post-migration verification
-5. Report results
+1. CI verification of revised workflow (pending)
+2. Project owner creates `hr-production` GitHub environment with:
+   - Required reviewers (project owners)
+   - `HR_PRODUCTION_DATABASE_URL` secret
+3. Verify operational safeguards in Railway HR service configuration
+4. Execute production migration via GitHub Actions workflow
+5. Execute post-migration verification
 6. Railway deployment authorization (with operational switches disabled)
 
 ---

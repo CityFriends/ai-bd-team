@@ -1,328 +1,185 @@
 # C8X-107BT-A-QA3 Database Verification Execution Plan
 
 **Date:** 2026-11-29
-**Status:** V2 MIGRATION VERIFIED ✓ — Ready for Production Execution
+**Status:** PENDING CI VERIFICATION — Migration Strategy Revised
 **Milestone:** C8X-107BT-A-QA3 (AI Retrieval Version Integrity Fix)
 
 ---
 
 ## Summary
 
-Migration 021 v2 is **READY FOR PRODUCTION EXECUTION**. CI verified with all tests passing.
+Migration 021 production execution failed on 2026-11-28. Root cause investigation incomplete. Execution strategy revised to use psql-based GitHub Actions workflow with controlled production environment.
 
-**Corrective Script:** `scripts/021-production-migration-v2.sql`
-**SHA256:** `4c466dfd80073cf05229f7b2fd4352651dbb7970da0eef21b5b0556ec97d7331`
-**Commit:** `e74425a`
-**CI Run:** [#46290470882](https://github.com/CityFriends/ai-bd-team/actions/runs/46290470882)
+**Awaiting CI verification before production reattempt.**
 
 ---
 
-## CI Verification Results (2026-11-29)
-
-| Test | Result |
-|------|--------|
-| Integration Tests | ✓ PASSED |
-| Concurrency: Sync First | ✓ PASSED |
-| Concurrency: Approval First | ✓ PASSED |
-| Same-Hash Sync | ✓ PASSED |
-| Date-Aware PTO | ✓ PASSED |
-| Post-Migration | ✓ PASSED |
-| Rollback | ✓ EXECUTED |
-| Reapplication | ✓ EXECUTED |
-| First-Time Installation | ✓ VERIFIED |
-
----
-
-## Production Failure Analysis (2026-11-29)
+## Production Failure Analysis (2026-11-28)
 
 **Error:** `ERROR 42883: function "hr_delete_unapproved_chunks(UUID, TEXT)" does not exist`
-**Location:** Line 536 (REVOKE statement) in v1 script
+**Location:** Line 536 (REVOKE statement) in `scripts/021-production-migration.sql`
 
-**Root Cause:**
-1. Supabase SQL Editor has implicit transaction management
-2. Explicit `BEGIN;` in v1 caused transaction handling conflict
-3. CREATE FUNCTION at line 480-533 never executed or was silently rolled back
-4. Subsequent REVOKE failed because function didn't exist
+### Observed Facts
 
-**Why CI Passed but Production Failed:**
-- CI uses `psql -v ON_ERROR_STOP=1` which properly handles explicit transactions
-- Supabase SQL Editor has different transaction semantics
+1. The CREATE FUNCTION statement at lines 480-533 did not create the function
+2. The subsequent REVOKE statement failed with ERROR 42883
+3. CI tests using the same v1 script passed
+4. CI uses `psql -v ON_ERROR_STOP=1`
+5. Production used Supabase SQL Editor (web interface)
 
-**v2 Solution:**
-- Removed explicit BEGIN/COMMIT to work with Supabase SQL Editor
-- Added verification DO blocks after each function creation
-- Each statement is atomic; Supabase handles transaction boundaries
-- Uses `hr_is_authorized_admin(p_admin)` for authorization (not direct table lookups)
+### Hypothesized Cause (UNCONFIRMED)
 
----
+The Supabase SQL Editor may handle transactions differently than psql:
+- Explicit `BEGIN;` may conflict with implicit transaction management
+- `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;` may have failed or behaved unexpectedly
+- The CREATE FUNCTION may have been silently rolled back while subsequent statements executed
 
-## CI Verification Results (Latest: 2026-11-28)
+**This hypothesis is NOT confirmed.** The actual root cause may differ.
 
-**Transaction-Wrapped Migration Test:**
-**GitHub Actions Run:** [#46094538532](https://github.com/CityFriends/ai-bd-team/actions/runs/46094538532)
-**Commit:** `d6e5b09`
-**Duration:** 39 seconds
-**Environment:** PostgreSQL 15 service container (isolated)
+### Evidence Gaps
 
-**Original Migration Test:**
-**GitHub Actions Run:** [#46093067525](https://github.com/CityFriends/ai-bd-team/actions/runs/46093067525)
-**Commit:** `6e177ea`
-**Duration:** 53 seconds
-**Environment:** PostgreSQL 15 service container (isolated)
-
-| Test | Result |
-|------|--------|
-| Integration Tests (6) | ✓ PASSED |
-| Concurrency: Sync First | ✓ PASSED |
-| Concurrency: Approval First | ✓ PASSED |
-| Same-Hash Sync | ✓ PASSED |
-| Date-Aware PTO | ✓ PASSED |
-| Rollback | ✓ EXECUTED |
-| Reapplication | ✓ EXECUTED |
+1. No production error logs showing exact failure point
+2. No confirmation of Supabase SQL Editor transaction behavior
+3. No reproduction of the exact failure in a controlled environment
 
 ---
 
-## Primary Approach: GitHub Actions CI Verification
+## Revised Execution Strategy
 
-**Workflow:** `.github/workflows/hr-database-verification.yml`
+### 1. Use Original Migration File
 
-### Features
+The original migration file is confirmed to have correct SQL:
 
-- **Push trigger** — Triggers on push to `dev/c8x-107bt-a-qa3-version-preservation`
-- **Manual dispatch** — Also supports `workflow_dispatch` for re-runs
-- **Isolated environment** — GitHub-hosted Ubuntu runner with PostgreSQL 15 container
-- **Full schema reproduction** — Applies migrations 001-020 before testing 021
-- **Comprehensive tests** — Integration tests, concurrency, rollback, reapplication
-- **Artifact retention** — Test results saved for 30 days
+**File:** `src/hr/migrations/021_ai_retrieval_version_integrity.sql`
+**SHA256:** `f59d6717c27470cd56716f778542e5f57de8317197119965fc65b1bae236f72c`
 
-### Execution Steps (Already Completed)
+### 2. psql-Based Execution via GitHub Actions
 
-1. Navigate to GitHub Actions tab
-2. Select "HR Database Verification" workflow
-3. Click "Run workflow"
-4. Select branch: `dev/c8x-107bt-a-qa3-version-preservation`
-5. Configure options (all default to true)
-6. Click "Run workflow"
-7. Wait for completion and review artifacts
+A new workflow (`hr-production-migration.yml`) provides:
 
-### Tests Executed
+- Protected production environment with required approval
+- Environment-scoped database credentials (not in repository)
+- Checksum verification before execution
+- Single implicit transaction (psql default behavior)
+- `-v ON_ERROR_STOP=1` for complete rollback on error
+- Read-only preflight verification
+- Post-migration verification
+- No automatic execution or retry
 
-| Test | Description |
-|------|-------------|
-| Integration Tests (6) | Advisory locks, chunk deletion, approval validation, immutability |
-| Concurrency: Sync First | Sync deletes unapproved, then approval fails (correct) |
-| Concurrency: Approval First | Approval succeeds, then sync preserves approved (correct) |
-| Same-Hash Sync | Re-sync with same hash preserves chunks |
-| Date-Aware PTO | 2026 retrievable today, 2027 not yet |
-| Rollback | Restore pre-021 function behavior |
-| Reapplication | Successfully reapply 021 after rollback |
+### 3. CI Verification
 
----
+The CI workflow (`hr-database-verification.yml`) now tests:
 
-## Verification Scripts
-
-| Script | Purpose | Mutation Level |
-|--------|---------|----------------|
-| `scripts/021-pre-migration-verification.sql` | Verify prerequisites and current state | **READ-ONLY** |
-| `scripts/021-database-integration-test.sql` | Test migration logic | **TRANSACTIONAL** (rollback) |
-| `scripts/021-post-migration-verification.sql` | Verify migration success | **READ-ONLY** |
-| `scripts/021-concurrency-demo.sql` | Demonstrate advisory locking | **INTERACTIVE** (two sessions) |
+- Clean migration 020 installation (first-time)
+- Checksum verification
+- Integration tests
+- Concurrency tests
+- Same-hash sync preservation
+- Date-aware PTO retrieval
+- Rollback
+- Reapplication
+- **NEW:** Mid-migration failure with complete rollback
+- First-time installation verification
 
 ---
 
-## Option A: Production Pre-Migration Verification (Read-Only)
+## v2 Script Issues (ARCHIVED)
 
-### Requirements
+The v2 script (`scripts/021-production-migration-v2.sql`) introduced bugs and is not authorized for use:
 
-- Production database access with SELECT privileges
-- Role: `hr_shadow_reader` or any read-only role
+1. **References non-existent table:** `hr_elevated_admins` in `hr_retrieve_knowledge_v3`
+2. **Changed authorization logic:** Direct table lookups instead of `hr_is_authorized_admin()`
+3. **Changed token validation:** Different payload field names
+4. **Removed temp table pattern:** Structural change without justification
 
-### Script Analysis
+The v2 script is retained in the repository for reference but must NOT be used for production.
 
-The `021-pre-migration-verification.sql` script contains **only SELECT statements**:
+---
+
+## Project Owner Setup Instructions
+
+### 1. Create GitHub Environment
+
+1. Go to Repository Settings > Environments
+2. Create environment: `hr-production`
+3. Enable "Required reviewers" and add project owners
+4. Configure environment secrets:
+   - `HR_PRODUCTION_DATABASE_URL`: Supabase connection string for project `vzrlnshdxrupukzhfllf`
+
+### 2. Database Credentials
+
+The connection string format:
+```
+postgresql://postgres.[project-ref]:[password]@aws-0-[region].pooler.supabase.com:5432/postgres
+```
+
+Obtain from Supabase Dashboard > Project Settings > Database > Connection string (URI)
+
+### 3. Pre-Execution Checklist
+
+- [ ] Sync engine disabled
+- [ ] Approval workflows disabled
+- [ ] No active transactions on target tables
+- [ ] Database backup completed
+- [ ] CI verification workflow passed
+
+---
+
+## Read-Only Production Verification
+
+Execute before and after migration to verify data integrity:
 
 ```sql
--- All queries are SELECT-based catalog/table reads:
-SELECT ... FROM pg_proc ...
-SELECT ... FROM information_schema.columns ...
-SELECT ... FROM hr_knowledge_pages ...
-SELECT ... FROM hr_knowledge_chunks ...
-SELECT ... FROM hr_page_approvals ...
+-- Approval baseline
+SELECT
+  COUNT(*) FILTER (WHERE revoked_at IS NULL) as active_approvals,
+  COUNT(*) FILTER (WHERE revoked_at IS NOT NULL) as revoked_approvals,
+  COUNT(*) FILTER (WHERE valid_from > CURRENT_DATE) as future_approvals
+FROM hr_page_approvals;
+
+-- Approved chunks per page
+SELECT
+  p.notion_page_id,
+  p.title,
+  COUNT(DISTINCT c.page_content_hash) as chunk_versions,
+  COUNT(DISTINCT a.approved_content_hash) as approved_versions
+FROM hr_knowledge_pages p
+LEFT JOIN hr_knowledge_chunks c ON c.page_id = p.id
+LEFT JOIN hr_page_approvals a ON a.knowledge_page_id = p.id AND a.revoked_at IS NULL
+GROUP BY p.id, p.notion_page_id, p.title
+ORDER BY approved_versions DESC
+LIMIT 20;
+
+-- Function permissions
+SELECT
+  p.proname as function_name,
+  has_function_privilege('service_role', p.oid, 'EXECUTE') as service_role,
+  has_function_privilege('hr_reader', p.oid, 'EXECUTE') as hr_reader,
+  has_function_privilege('anon', p.oid, 'EXECUTE') as anon
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'public'
+  AND p.proname IN ('hr_retrieve_knowledge_v3', 'hr_delete_unapproved_chunks', 'hr_approve_knowledge_page');
+
+-- Migration tracking (if applicable)
+SELECT * FROM hr_migration_history WHERE migration_id = '021' ORDER BY applied_at DESC LIMIT 5;
 ```
-
-**No INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, or TRUNCATE statements.**
-
-### Execution
-
-```bash
-# Using psql with shadow reader credentials
-psql "$HR_SHADOW_READER_DATABASE_URL" -f scripts/021-pre-migration-verification.sql
-
-# Or via Supabase SQL Editor (read-only mode)
-# Copy/paste script contents into Supabase dashboard SQL editor
-```
-
-### Expected Output
-
-1. Prerequisites check (functions and columns exist)
-2. Current function analysis (shows bug present)
-3. Healthcare status (chunks and approvals)
-4. PTO status (date-aware approvals)
-5. Version coexistence (pages with multiple versions)
-6. Approval summary (counts)
-
-### Project Owner Action Required
-
-**NONE** — Script is read-only. Can be executed by anyone with SELECT access.
 
 ---
 
-## Option B: Isolated Database Integration Tests
+## Residual Risks
 
-### Requirements
+### RISK-01: Stale Approvals
 
-The integration tests require:
+**Description:** Approval records referencing non-existent content_hash values after old chunk deletion.
+**Mitigation:** Approval revocation workflow + audit.
+**Status:** OPERATIONAL ACTIVATION BLOCKER
 
-1. **Write access** to create/delete test fixtures
-2. **Transaction support** for rollback
-3. **Migration 021 functions** deployed (or manually created)
+### RISK-02: Concurrent Approval/Sync
 
-### Environment Options
-
-#### B1: Local PostgreSQL with Production Schema
-
-```bash
-# Create local database with production schema
-createdb hr_test_021
-pg_dump --schema-only "$HR_PRODUCTION_URL" | psql hr_test_021
-
-# Apply migration 021
-psql hr_test_021 -f src/hr/migrations/021_ai_retrieval_version_integrity.sql
-
-# Run integration tests
-psql hr_test_021 -f scripts/021-database-integration-test.sql
-```
-
-**Pros:** Fully isolated, no production risk
-**Cons:** Requires schema dump, manual setup
-
-#### B2: Supabase Staging Project
-
-```bash
-# Create new Supabase project for staging
-# Apply all migrations 001-021
-# Run integration tests
-```
-
-**Pros:** Matches production environment
-**Cons:** Requires new project setup, cost
-
-#### B3: Production Transaction with Rollback
-
-```bash
-# Start transaction, run tests, rollback
-psql "$HR_PRODUCTION_URL" <<'EOF'
-BEGIN;
-\i scripts/021-database-integration-test.sql
-ROLLBACK;
-EOF
-```
-
-**WARNING:** While this uses ROLLBACK, any error mid-transaction could leave state. **Not recommended for production.**
-
-### Project Owner Action Required
-
-Choose environment option (B1, B2, or B3) and provision credentials.
-
----
-
-## Option C: Supabase CLI Local Development
-
-### Requirements
-
-- Supabase CLI installed (`brew install supabase/tap/supabase`)
-- Docker running
-
-### Setup
-
-```bash
-# Initialize local Supabase
-supabase init
-supabase start
-
-# Apply migrations
-for f in supabase/hr-migrations/*.sql; do
-  psql postgresql://postgres:postgres@localhost:54322/postgres -f "$f"
-done
-
-# Apply migration 021
-psql postgresql://postgres:postgres@localhost:54322/postgres \
-  -f src/hr/migrations/021_ai_retrieval_version_integrity.sql
-
-# Run integration tests
-psql postgresql://postgres:postgres@localhost:54322/postgres \
-  -f scripts/021-database-integration-test.sql
-```
-
-### Project Owner Action Required
-
-**NONE** — Fully local, no credentials needed.
-
----
-
-## Minimum Permissions for Integration Tests
-
-| Permission | Purpose |
-|------------|---------|
-| `SELECT` on `hr_knowledge_pages` | Read test fixtures |
-| `SELECT` on `hr_knowledge_chunks` | Verify chunk state |
-| `SELECT` on `hr_page_approvals` | Verify approval state |
-| `INSERT` on `hr_knowledge_pages` | Create test fixtures |
-| `INSERT` on `hr_knowledge_chunks` | Create test chunks |
-| `INSERT` on `hr_page_approvals` | Create test approvals |
-| `DELETE` on above tables | Cleanup test fixtures |
-| `EXECUTE` on `hr_delete_unapproved_chunks` | Test function |
-| `EXECUTE` on `hr_approve_knowledge_page` | Test function |
-
----
-
-## Concurrency Verification
-
-The concurrency demo (`021-concurrency-demo.sql`) requires **two simultaneous psql sessions** to demonstrate advisory lock blocking behavior.
-
-### Manual Steps
-
-1. Open two terminal sessions
-2. In both: `psql "$DATABASE_URL"`
-3. In Session 1: `BEGIN; SELECT pg_advisory_xact_lock(hashtext('hr_page_sync'), hashtext('test-page'::text));`
-4. In Session 2: `BEGIN; SELECT pg_advisory_xact_lock(hashtext('hr_page_sync'), hashtext('test-page'::text));` (will block)
-5. In Session 1: `COMMIT;`
-6. Session 2 unblocks and acquires lock
-7. In Session 2: `COMMIT;`
-
-This verifies that concurrent sync and approval operations on the same page are serialized.
-
----
-
-## Recommended Execution Sequence
-
-1. **Execute Option A** (read-only pre-migration verification) against production
-2. **Execute Option C** (local Supabase) for integration tests
-3. Report results
-4. Obtain migration authorization
-5. Apply migration 021 to production
-6. Execute post-migration verification
-7. Report completion
-
----
-
-## Project Owner Decision Points
-
-| Decision | Options |
-|----------|---------|
-| Pre-migration verification | Execute against production (read-only) |
-| Integration test environment | B1 (local), B2 (staging), or C (Supabase CLI) |
-| Migration authorization | After verification complete |
+**Description:** Approval and sync operating on same page simultaneously.
+**Mitigation:** Advisory locks serialize operations.
+**Status:** OPERATIONAL ACTIVATION BLOCKER
 
 ---
 

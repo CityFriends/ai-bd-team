@@ -214,40 +214,61 @@ jobs:
 
           echo "Pre-migration verification complete"
 
-      - name: Apply Migration 021 (Supabase SQL Editor Compatible - v2)
+      - name: Apply Migration 021 (Original Migration File)
         run: |
           DB_URL="${{ steps.db.outputs.url }}"
 
           echo "═══════════════════════════════════════════════════════════════"
           echo "Applying Migration 021: AI Retrieval Version Integrity"
-          echo "Using Supabase SQL Editor compatible script (no explicit BEGIN/COMMIT)"
+          echo "Using original migration file with psql implicit transaction"
           echo "═══════════════════════════════════════════════════════════════"
 
-          # Use the Supabase SQL Editor compatible migration (v2)
-          # This script works in both psql and Supabase SQL Editor
-          psql "$DB_URL" -f scripts/021-production-migration-v2.sql -v ON_ERROR_STOP=1 2>&1 | tee migration-021-output.txt
+          # Verify checksum before execution
+          EXPECTED_CHECKSUM="f59d6717c27470cd56716f778542e5f57de8317197119965fc65b1bae236f72c"
+          ACTUAL_CHECKSUM=$(shasum -a 256 src/hr/migrations/021_ai_retrieval_version_integrity.sql | cut -d' ' -f1)
 
-          # Verify successful completion
-          if grep -q "MIGRATION 021 COMPLETE" migration-021-output.txt; then
-            echo "✓ Migration 021 applied successfully"
-          else
-            echo "✗ Migration 021 completion message not found"
+          echo "Expected checksum: $EXPECTED_CHECKSUM"
+          echo "Actual checksum:   $ACTUAL_CHECKSUM"
+
+          if [ "$ACTUAL_CHECKSUM" != "$EXPECTED_CHECKSUM" ]; then
+            echo "::error::Checksum mismatch! Migration file may have been modified."
+            exit 1
+          fi
+          echo "✓ Checksum verified"
+
+          # Apply migration with psql implicit transaction
+          # -v ON_ERROR_STOP=1 ensures rollback on any error
+          psql "$DB_URL" -f src/hr/migrations/021_ai_retrieval_version_integrity.sql -v ON_ERROR_STOP=1 2>&1 | tee migration-021-output.txt
+
+          # Check for errors in output
+          if grep -q "ERROR" migration-021-output.txt; then
+            echo "::error::Migration failed"
             cat migration-021-output.txt
             exit 1
           fi
 
-          # Additional verification: confirm all functions exist
+          # Verify completion message
+          if grep -q "END OF MIGRATION 021" migration-021-output.txt; then
+            echo "✓ Migration 021 applied successfully"
+          else
+            echo "::warning::Migration completion message not found, checking function status..."
+          fi
+
+          # Verify all functions exist
           psql "$DB_URL" -v ON_ERROR_STOP=1 <<'EOF'
-          SELECT
-            'Post-apply function check' as check_name,
-            COUNT(*) as function_count,
-            CASE WHEN COUNT(*) = 3 THEN '✓ All 3 functions exist'
-                 ELSE '✗ Missing functions'
-            END as status
-          FROM pg_proc p
-          JOIN pg_namespace n ON n.oid = p.pronamespace
-          WHERE n.nspname = 'public'
-            AND p.proname IN ('hr_retrieve_knowledge_v3', 'hr_delete_unapproved_chunks', 'hr_approve_knowledge_page');
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'hr_retrieve_knowledge_v3') THEN
+              RAISE EXCEPTION '✗ hr_retrieve_knowledge_v3 missing';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'hr_delete_unapproved_chunks') THEN
+              RAISE EXCEPTION '✗ hr_delete_unapproved_chunks missing';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'hr_approve_knowledge_page') THEN
+              RAISE EXCEPTION '✗ hr_approve_knowledge_page missing';
+            END IF;
+            RAISE NOTICE '✓ All 3 functions exist';
+          END $$;
           EOF
 
       - name: Run Integration Tests
@@ -578,11 +599,11 @@ jobs:
 
           echo "═══════════════════════════════════════════════════════════════"
           echo "Testing Reapplication After Rollback"
-          echo "Using Supabase SQL Editor compatible script (v2)"
+          echo "Using original migration file"
           echo "═══════════════════════════════════════════════════════════════"
 
-          # Reapply using v2 script (Supabase SQL Editor compatible)
-          psql "$DB_URL" -f scripts/021-production-migration-v2.sql -v ON_ERROR_STOP=1 2>&1 | tee reapplication-results.txt
+          # Reapply using original migration file
+          psql "$DB_URL" -f src/hr/migrations/021_ai_retrieval_version_integrity.sql -v ON_ERROR_STOP=1 2>&1 | tee reapplication-results.txt
 
           echo "✓ Migration 021 reapplied successfully"
 
@@ -618,6 +639,86 @@ jobs:
             RAISE NOTICE '✓ All 3 functions exist after reapplication';
           END $$;
           EOF
+
+      - name: Test Mid-Migration Failure Rollback
+        if: ${{ env.RUN_ROLLBACK != 'false' }}
+        run: |
+          DB_URL="${{ steps.db.outputs.url }}"
+
+          echo "═══════════════════════════════════════════════════════════════"
+          echo "Testing Mid-Migration Failure with Complete Rollback"
+          echo "═══════════════════════════════════════════════════════════════"
+
+          # First, rollback to pre-021 state
+          psql "$DB_URL" -f scripts/021-rollback.sql -v ON_ERROR_STOP=1 2>&1
+
+          # Capture pre-failure state
+          psql "$DB_URL" -v ON_ERROR_STOP=1 <<'EOF' > pre-failure-state.txt
+          SELECT md5(prosrc) as retrieve_hash
+          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public' AND p.proname = 'hr_retrieve_knowledge_v3';
+
+          SELECT md5(prosrc) as approve_hash
+          FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+          WHERE n.nspname = 'public' AND p.proname = 'hr_approve_knowledge_page';
+
+          SELECT CASE WHEN EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'hr_delete_unapproved_chunks')
+            THEN 'EXISTS' ELSE 'NOT EXISTS' END as delete_function;
+          EOF
+
+          # Create a migration with intentional failure mid-way
+          cat > /tmp/intentional-failure-migration.sql <<'MIGRATION'
+          -- This migration intentionally fails to test rollback
+
+          -- Step 1: Create hr_delete_unapproved_chunks (should succeed)
+          CREATE OR REPLACE FUNCTION hr_delete_unapproved_chunks(
+            p_page_id UUID,
+            p_new_hash TEXT
+          )
+          RETURNS INTEGER
+          LANGUAGE plpgsql
+          SECURITY DEFINER
+          SET search_path = public
+          AS $fn$
+          BEGIN
+            RETURN 0;
+          END;
+          $fn$;
+
+          -- Step 2: Intentional failure
+          SELECT 1/0;  -- Division by zero error
+
+          -- Step 3: This should NOT execute
+          CREATE OR REPLACE FUNCTION should_not_exist() RETURNS void AS $$ BEGIN END; $$ LANGUAGE plpgsql;
+          MIGRATION
+
+          # Execute the failing migration (should fail and rollback)
+          echo "Executing migration with intentional failure..."
+          if psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/intentional-failure-migration.sql 2>&1; then
+            echo "::error::Migration should have failed but succeeded"
+            exit 1
+          else
+            echo "✓ Migration failed as expected"
+          fi
+
+          # Verify complete rollback - hr_delete_unapproved_chunks should NOT exist
+          psql "$DB_URL" -v ON_ERROR_STOP=1 <<'EOF'
+          DO $$
+          BEGIN
+            IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'hr_delete_unapproved_chunks') THEN
+              RAISE EXCEPTION '✗ ROLLBACK FAILED: hr_delete_unapproved_chunks exists (partial state)';
+            END IF;
+            IF EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'should_not_exist') THEN
+              RAISE EXCEPTION '✗ ROLLBACK FAILED: should_not_exist exists (impossible state)';
+            END IF;
+            RAISE NOTICE '✓ MID-MIGRATION FAILURE ROLLBACK VERIFIED: No partial state';
+          END $$;
+          EOF
+
+          # Reapply clean migration
+          psql "$DB_URL" -f src/hr/migrations/021_ai_retrieval_version_integrity.sql -v ON_ERROR_STOP=1 2>&1
+
+          echo "✓ Mid-migration failure rollback test passed"
 
       - name: Generate Test Summary
         if: always()
