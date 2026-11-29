@@ -236,9 +236,10 @@ jobs:
           fi
           echo "✓ Checksum verified"
 
-          # Apply migration with psql implicit transaction
-          # -v ON_ERROR_STOP=1 ensures rollback on any error
-          psql "$DB_URL" -f src/hr/migrations/021_ai_retrieval_version_integrity.sql -v ON_ERROR_STOP=1 2>&1 | tee migration-021-output.txt
+          # Apply migration with single transaction
+          # --single-transaction wraps entire file in BEGIN/COMMIT
+          # -v ON_ERROR_STOP=1 stops on error and triggers ROLLBACK
+          psql "$DB_URL" --single-transaction -v ON_ERROR_STOP=1 -f src/hr/migrations/021_ai_retrieval_version_integrity.sql 2>&1 | tee migration-021-output.txt
 
           # Check for errors in output
           if grep -q "ERROR" migration-021-output.txt; then
@@ -602,8 +603,8 @@ jobs:
           echo "Using original migration file"
           echo "═══════════════════════════════════════════════════════════════"
 
-          # Reapply using original migration file
-          psql "$DB_URL" -f src/hr/migrations/021_ai_retrieval_version_integrity.sql -v ON_ERROR_STOP=1 2>&1 | tee reapplication-results.txt
+          # Reapply using original migration file with single transaction
+          psql "$DB_URL" --single-transaction -v ON_ERROR_STOP=1 -f src/hr/migrations/021_ai_retrieval_version_integrity.sql 2>&1 | tee reapplication-results.txt
 
           echo "✓ Migration 021 reapplied successfully"
 
@@ -692,13 +693,13 @@ jobs:
           CREATE OR REPLACE FUNCTION should_not_exist() RETURNS void AS $$ BEGIN END; $$ LANGUAGE plpgsql;
           MIGRATION
 
-          # Execute the failing migration (should fail and rollback)
+          # Execute the failing migration with single transaction (should fail and rollback)
           echo "Executing migration with intentional failure..."
-          if psql "$DB_URL" -v ON_ERROR_STOP=1 -f /tmp/intentional-failure-migration.sql 2>&1; then
+          if psql "$DB_URL" --single-transaction -v ON_ERROR_STOP=1 -f /tmp/intentional-failure-migration.sql 2>&1; then
             echo "::error::Migration should have failed but succeeded"
             exit 1
           else
-            echo "✓ Migration failed as expected"
+            echo "✓ Migration failed as expected (transaction rolled back)"
           fi
 
           # Verify complete rollback - hr_delete_unapproved_chunks should NOT exist
@@ -716,7 +717,7 @@ jobs:
           EOF
 
           # Reapply clean migration
-          psql "$DB_URL" -f src/hr/migrations/021_ai_retrieval_version_integrity.sql -v ON_ERROR_STOP=1 2>&1
+          psql "$DB_URL" --single-transaction -v ON_ERROR_STOP=1 -f src/hr/migrations/021_ai_retrieval_version_integrity.sql 2>&1
 
           echo "✓ Mid-migration failure rollback test passed"
 

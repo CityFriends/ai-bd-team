@@ -220,10 +220,11 @@ jobs:
           echo "EXECUTING MIGRATION ${{ inputs.migration_number }}"
           echo "═══════════════════════════════════════════════════════════════"
 
-          # Execute migration with single implicit transaction
-          # psql wraps the entire file in a transaction by default
-          # -v ON_ERROR_STOP=1 ensures rollback on any error
+          # Execute migration with explicit single transaction
+          # --single-transaction wraps entire file in BEGIN/COMMIT
+          # -v ON_ERROR_STOP=1 stops on error and triggers ROLLBACK
           psql "$DATABASE_URL" \
+            --single-transaction \
             -v ON_ERROR_STOP=1 \
             -f "${{ inputs.migration_file }}" \
             2>&1 | tee migration-output.txt
