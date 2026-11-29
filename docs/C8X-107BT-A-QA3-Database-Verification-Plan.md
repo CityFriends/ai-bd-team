@@ -1,7 +1,7 @@
 # C8X-107BT-A-QA3 Database Verification Execution Plan
 
 **Date:** 2026-11-29
-**Status:** CI_VERIFIED — Pending Production Environment Setup and Dry-Run Authorization
+**Status:** PRODUCTION_BASELINE_VERIFIED — Pending Dry-Run Authorization
 **Milestone:** C8X-107BT-A-QA3 (AI Retrieval Version Integrity Fix)
 
 ---
@@ -11,6 +11,12 @@
 Migration 021 production execution failed on 2026-11-28 via Supabase SQL Editor. Root cause unresolved (see Evidence Gaps). Execution strategy revised to use psql-based GitHub Actions workflow with protected production environment.
 
 **CI verification passed:** Run 46291528233 (2026-11-29)
+
+**Production environment verified (2026-11-29):**
+- GitHub `hr-production` environment created
+- Required reviewers protection enabled
+- `hr_delete_unapproved_chunks` does NOT exist (expected pre-021 state)
+- Approval baseline: 41 active, 1 future, 33 revoked, 75 total
 
 ---
 
@@ -205,7 +211,7 @@ NOTICE:  ═══════════════════════�
 
  active_approvals | revoked_approvals | future_approvals
 ------------------+-------------------+------------------
-               41 |                 0 |                1
+               41 |                33 |                1
 
  retrieval_function_status
 ----------------------------
@@ -271,14 +277,21 @@ SELECT
 
 ### 2. Approval Baseline
 
-**Expected:** 41 active approvals, 1 future approval (from previous verification 2026-11-28)
+**Verified Production Baseline (2026-11-29):**
+- Active approvals: 41
+- Future approvals: 1
+- Revoked approvals: 33
+- Total approval records: 75
+
+**Schema verified:** `hr_page_approvals` has 9 columns: `id`, `knowledge_page_id`, `approved_content_hash`, `approved_by`, `approved_at`, `revoked_at`, `revoked_by`, `valid_from`, `valid_until`
 
 ```sql
 -- Approval counts
 SELECT
   COUNT(*) FILTER (WHERE revoked_at IS NULL) as active_approvals,
   COUNT(*) FILTER (WHERE revoked_at IS NOT NULL) as revoked_approvals,
-  COUNT(*) FILTER (WHERE valid_from > CURRENT_DATE AND revoked_at IS NULL) as future_approvals
+  COUNT(*) FILTER (WHERE valid_from > CURRENT_DATE AND revoked_at IS NULL) as future_approvals,
+  COUNT(*) as total_approvals
 FROM hr_page_approvals;
 
 -- If counts differ from expected, investigate:
@@ -289,10 +302,10 @@ SELECT
   a.valid_from,
   a.valid_until,
   a.revoked_at,
-  a.created_at
+  a.approved_at
 FROM hr_page_approvals a
 JOIN hr_knowledge_pages p ON p.id = a.knowledge_page_id
-ORDER BY a.created_at DESC
+ORDER BY a.approved_at DESC
 LIMIT 50;
 ```
 

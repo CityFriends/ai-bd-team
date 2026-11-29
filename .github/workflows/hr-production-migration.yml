@@ -1,12 +1,20 @@
-name: HR Production Migration
+name: HR Production Migration 021
 
 # MANUAL DISPATCH ONLY - Requires project owner approval
-# This workflow executes database migrations against production.
+# This workflow executes migration 021 against production.
+#
+# APPROVED MIGRATION IDENTITY (hardcoded, not user-supplied):
+# - Migration: 021
+# - File: src/hr/migrations/021_ai_retrieval_version_integrity.sql
+# - SHA256: f59d6717c27470cd56716f778542e5f57de8317197119965fc65b1bae236f72c
 #
 # SAFETY CONTROLS:
 # - Protected production environment with required approval
 # - Environment-scoped database credentials (not in repository)
-# - Immutable migration commit and checksum verification
+# - Hardcoded migration identity (file path and checksum)
+# - Project reference validation (vzrlnshdxrupukzhfllf)
+# - TLS certificate and hostname verification (sslmode=verify-full)
+# - Read-only transaction for dry-run queries
 # - Single transaction execution with ON_ERROR_STOP
 # - No automatic execution or retry
 # - No automatic rollback following failure
@@ -14,28 +22,26 @@ name: HR Production Migration
 on:
   workflow_dispatch:
     inputs:
-      migration_number:
-        description: 'Migration to execute (e.g., 021)'
-        required: true
-        type: string
-      migration_file:
-        description: 'Migration file path'
-        required: true
-        type: string
-        default: 'src/hr/migrations/021_ai_retrieval_version_integrity.sql'
-      expected_checksum:
-        description: 'Expected SHA256 checksum of migration file'
-        required: true
-        type: string
       dry_run:
-        description: 'Dry run (preflight only, no migration)'
-        required: false
+        description: 'Dry run (read-only preflight, no migration)'
+        required: true
         default: true
         type: boolean
+      confirm_migration_021:
+        description: 'Type "EXECUTE-021" to confirm migration execution (required when dry_run=false)'
+        required: false
+        type: string
+
+# Hardcoded approved migration identity
+env:
+  MIGRATION_NUMBER: "021"
+  MIGRATION_FILE: "src/hr/migrations/021_ai_retrieval_version_integrity.sql"
+  EXPECTED_CHECKSUM: "f59d6717c27470cd56716f778542e5f57de8317197119965fc65b1bae236f72c"
+  EXPECTED_PROJECT_REF: "vzrlnshdxrupukzhfllf"
 
 jobs:
   production-migration:
-    name: HR Production Migration ${{ inputs.migration_number }}
+    name: HR Production Migration 021
     runs-on: ubuntu-latest
 
     # PROTECTED ENVIRONMENT: Requires project owner approval
@@ -47,38 +53,17 @@ jobs:
       cancel-in-progress: false
 
     steps:
-      - name: Validate inputs
+      - name: Validate execution confirmation
+        if: ${{ inputs.dry_run != true }}
+        env:
+          CONFIRM_INPUT: ${{ inputs.confirm_migration_021 }}
         run: |
-          # Validate migration_file: must be a safe path under src/hr/migrations/
-          MIGRATION_FILE="${{ inputs.migration_file }}"
-
-          # Check for shell metacharacters that could enable injection
-          if echo "$MIGRATION_FILE" | grep -qE '[$`\\|;&<>(){}]|\x27|\x22'; then
-            echo "::error::Invalid migration_file: contains prohibited characters"
+          if [ "$CONFIRM_INPUT" != "EXECUTE-021" ]; then
+            echo "::error::Migration execution requires confirm_migration_021 = 'EXECUTE-021'"
+            echo "::error::Received: '$CONFIRM_INPUT'"
             exit 1
           fi
-
-          # Must start with src/hr/migrations/ and end with .sql
-          if ! echo "$MIGRATION_FILE" | grep -qE '^src/hr/migrations/[0-9]{3}_[a-z_]+\.sql$'; then
-            echo "::error::Invalid migration_file: must match pattern src/hr/migrations/NNN_name.sql"
-            exit 1
-          fi
-
-          # Validate expected_checksum: must be exactly 64 hex characters
-          CHECKSUM="${{ inputs.expected_checksum }}"
-          if ! echo "$CHECKSUM" | grep -qE '^[a-f0-9]{64}$'; then
-            echo "::error::Invalid expected_checksum: must be 64 lowercase hex characters"
-            exit 1
-          fi
-
-          # Validate migration_number: must be 3 digits
-          MIGRATION_NUM="${{ inputs.migration_number }}"
-          if ! echo "$MIGRATION_NUM" | grep -qE '^[0-9]{3}$'; then
-            echo "::error::Invalid migration_number: must be exactly 3 digits"
-            exit 1
-          fi
-
-          echo "✓ All inputs validated"
+          echo "✓ Execution confirmation validated"
 
       - name: Checkout code
         uses: actions/checkout@v4
@@ -93,16 +78,15 @@ jobs:
 
       - name: Verify migration file exists
         run: |
-          if [ ! -f "${{ inputs.migration_file }}" ]; then
-            echo "::error::Migration file not found: ${{ inputs.migration_file }}"
+          if [ ! -f "$MIGRATION_FILE" ]; then
+            echo "::error::Migration file not found: $MIGRATION_FILE"
             exit 1
           fi
-          echo "✓ Migration file exists"
+          echo "✓ Migration file exists: $MIGRATION_FILE"
 
       - name: Verify migration checksum
         run: |
-          ACTUAL_CHECKSUM=$(shasum -a 256 "${{ inputs.migration_file }}" | cut -d' ' -f1)
-          EXPECTED_CHECKSUM="${{ inputs.expected_checksum }}"
+          ACTUAL_CHECKSUM=$(shasum -a 256 "$MIGRATION_FILE" | cut -d' ' -f1)
 
           echo "Expected: $EXPECTED_CHECKSUM"
           echo "Actual:   $ACTUAL_CHECKSUM"
@@ -118,31 +102,57 @@ jobs:
           echo "═══════════════════════════════════════════════════════════════"
           echo "HR PRODUCTION MIGRATION"
           echo "═══════════════════════════════════════════════════════════════"
-          echo "Migration: ${{ inputs.migration_number }}"
-          echo "File: ${{ inputs.migration_file }}"
-          echo "Checksum: ${{ inputs.expected_checksum }}"
+          echo "Migration: $MIGRATION_NUMBER"
+          echo "File: $MIGRATION_FILE"
+          echo "Checksum: $EXPECTED_CHECKSUM"
           echo "Commit: ${{ github.sha }}"
           echo "Dry Run: ${{ inputs.dry_run }}"
           echo "Triggered by: ${{ github.actor }}"
           echo "═══════════════════════════════════════════════════════════════"
+
+      - name: Validate database connection
+        env:
+          DATABASE_URL: ${{ secrets.HR_PRODUCTION_DATABASE_URL }}
+        run: |
+          echo "═══════════════════════════════════════════════════════════════"
+          echo "DATABASE CONNECTION VALIDATION"
+          echo "═══════════════════════════════════════════════════════════════"
+
+          # Validate project reference without exposing full URL
+          # Extract host from DATABASE_URL and verify it contains expected project ref
+          if ! echo "$DATABASE_URL" | grep -q "$EXPECTED_PROJECT_REF"; then
+            echo "::error::Database URL does not contain expected project reference"
+            echo "::error::Expected project: $EXPECTED_PROJECT_REF"
+            exit 1
+          fi
+          echo "✓ Project reference validated: $EXPECTED_PROJECT_REF"
+
+          # Verify TLS connection with certificate validation
+          # sslmode=verify-full validates certificate and hostname
+          psql "$DATABASE_URL?sslmode=verify-full" -v ON_ERROR_STOP=1 -c "
+            SELECT
+              CASE WHEN ssl THEN '✓ TLS connection active' ELSE '✗ TLS NOT ACTIVE' END as tls_status,
+              ssl_version as tls_version,
+              ssl_cipher as cipher,
+              current_database() as database_name
+            FROM pg_stat_ssl WHERE pid = pg_backend_pid();
+          " || { echo "::error::TLS certificate verification failed"; exit 1; }
+
+          echo "✓ TLS certificate and hostname verified"
 
       - name: Read-only preflight verification
         env:
           DATABASE_URL: ${{ secrets.HR_PRODUCTION_DATABASE_URL }}
         run: |
           echo "═══════════════════════════════════════════════════════════════"
-          echo "PREFLIGHT VERIFICATION (READ-ONLY)"
+          echo "PREFLIGHT VERIFICATION (READ-ONLY TRANSACTION)"
           echo "═══════════════════════════════════════════════════════════════"
 
-          # Verify SSL connection and correct database target
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -c "
-            SELECT
-              CASE WHEN ssl THEN '✓ SSL connection active' ELSE '✗ SSL NOT ACTIVE' END as ssl_status,
-              current_database() as database_name
-            FROM pg_stat_ssl WHERE pid = pg_backend_pid();
-          " || { echo "::error::Failed to verify SSL connection"; exit 1; }
+          # Execute all preflight queries in a read-only transaction
+          psql "$DATABASE_URL?sslmode=verify-full" -v ON_ERROR_STOP=1 <<'EOF'
+          -- Begin read-only transaction to guarantee no writes
+          BEGIN READ ONLY;
 
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'EOF'
           -- Verify prerequisites exist
           DO $$
           DECLARE
@@ -217,9 +227,18 @@ jobs:
           FROM pg_proc p
           JOIN pg_namespace n ON n.oid = p.pronamespace
           WHERE n.nspname = 'public' AND p.proname = 'hr_retrieve_knowledge_v3';
+
+          -- Verify hr_delete_unapproved_chunks does NOT exist (pre-021 state)
+          SELECT
+            CASE WHEN EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'hr_delete_unapproved_chunks')
+            THEN '⚠ EXISTS (migration 021 may have been partially applied)'
+            ELSE '✓ NOT EXISTS (expected pre-021 state)'
+            END as hr_delete_unapproved_chunks_status;
+
+          COMMIT;
           EOF
 
-          echo "✓ Preflight verification complete"
+          echo "✓ Preflight verification complete (read-only transaction)"
 
       - name: Baseline snapshot
         if: ${{ inputs.dry_run != true }}
@@ -230,7 +249,9 @@ jobs:
           echo "BASELINE SNAPSHOT"
           echo "═══════════════════════════════════════════════════════════════"
 
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'EOF' | tee baseline-snapshot.txt
+          psql "$DATABASE_URL?sslmode=verify-full" -v ON_ERROR_STOP=1 <<'EOF' | tee baseline-snapshot.txt
+          BEGIN READ ONLY;
+
           SELECT
             'hr_retrieve_knowledge_v3' as function_name,
             md5(prosrc) as function_hash
@@ -250,6 +271,8 @@ jobs:
             CASE WHEN EXISTS (
               SELECT 1 FROM pg_proc WHERE proname = 'hr_delete_unapproved_chunks'
             ) THEN 'EXISTS' ELSE 'NOT EXISTS' END as status;
+
+          COMMIT;
           EOF
 
       - name: Execute migration
@@ -258,16 +281,16 @@ jobs:
           DATABASE_URL: ${{ secrets.HR_PRODUCTION_DATABASE_URL }}
         run: |
           echo "═══════════════════════════════════════════════════════════════"
-          echo "EXECUTING MIGRATION ${{ inputs.migration_number }}"
+          echo "EXECUTING MIGRATION $MIGRATION_NUMBER"
           echo "═══════════════════════════════════════════════════════════════"
 
           # Execute migration with explicit single transaction
           # --single-transaction wraps entire file in BEGIN/COMMIT
           # -v ON_ERROR_STOP=1 stops on error and triggers ROLLBACK
-          psql "$DATABASE_URL" \
+          psql "$DATABASE_URL?sslmode=verify-full" \
             --single-transaction \
             -v ON_ERROR_STOP=1 \
-            -f "${{ inputs.migration_file }}" \
+            -f "$MIGRATION_FILE" \
             2>&1 | tee migration-output.txt
 
           # Check for errors
@@ -287,7 +310,7 @@ jobs:
           echo "POST-MIGRATION VERIFICATION"
           echo "═══════════════════════════════════════════════════════════════"
 
-          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'EOF' | tee post-migration-verification.txt
+          psql "$DATABASE_URL?sslmode=verify-full" -v ON_ERROR_STOP=1 <<'EOF' | tee post-migration-verification.txt
           DO $$
           DECLARE
             v_retrieve_correct BOOLEAN;
@@ -365,15 +388,18 @@ jobs:
           echo ""
           echo "Preflight verification passed."
           echo "No migration was executed."
+          echo "All queries ran in READ ONLY transaction."
           echo ""
-          echo "To execute migration, re-run with dry_run=false"
+          echo "To execute migration:"
+          echo "  1. Re-run workflow with dry_run=false"
+          echo "  2. Enter 'EXECUTE-021' in confirm_migration_021 field"
           echo "═══════════════════════════════════════════════════════════════"
 
       - name: Upload artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: hr-production-migration-${{ inputs.migration_number }}-${{ github.run_id }}
+          name: hr-production-migration-021-${{ github.run_id }}
           path: |
             baseline-snapshot.txt
             migration-output.txt

@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-11-29
 **Current Workstream:** C8X-107BT-A-QA3 (Version Integrity Fix)
-**Status:** CI_VERIFIED — Pending Production Environment Setup
+**Status:** PRODUCTION_BASELINE_VERIFIED — Pending Dry-Run Authorization
 
 ---
 
@@ -129,7 +129,7 @@ The HR Knowledge System follows this agreed sequence:
 
 ## Phase 5: BT-A Final Verification and Deployment
 
-**Status:** ◐ CI_VERIFIED — Pending Production Environment Setup and Dry-Run Authorization
+**Status:** ◐ PRODUCTION_BASELINE_VERIFIED — Pending Dry-Run Authorization
 
 ### Current Workstream
 
@@ -208,9 +208,22 @@ Key tests verified:
 | Migration 021 authorized | ✓ | 2026-11-28 |
 | Production execution (SQL Editor) | ✗ FAILED | 2026-11-28 |
 | CI verification (revised workflow) | ✓ | 2026-11-29 |
-| Production environment setup | PENDING | — |
-| Production dry-run authorization | PENDING | — |
+| Production environment setup | ✓ | 2026-11-29 |
+| Production baseline verification | ✓ | 2026-11-29 |
+| **Production dry-run authorization** | PENDING | — |
 | Production migration authorization | PENDING | — |
+
+### Verified Production Baseline (2026-11-29)
+
+| Metric | Value |
+|--------|-------|
+| Active approvals | 41 |
+| Future approvals | 1 |
+| Revoked approvals | 33 |
+| Total approval records | 75 |
+| `hr_delete_unapproved_chunks` | NOT EXISTS (expected) |
+| GitHub `hr-production` environment | Created |
+| Required reviewers | Enabled |
 
 ### Residual Risks
 
@@ -237,15 +250,14 @@ Key tests verified:
 ### Next Steps
 
 1. ~~CI verification of revised workflow~~ ✓ PASSED (Run 46291528233)
-2. Project owner creates `hr-production` GitHub environment with:
-   - Required reviewers (project owners)
-   - `HR_PRODUCTION_DATABASE_URL` secret (environment-scoped)
-3. Execute read-only production verification (see verification plan)
-4. Authorize production dry-run (`dry_run=true`)
-5. Review dry-run output and confirm production state
-6. Authorize production migration (`dry_run=false`)
-7. Post-migration verification
-8. Railway deployment authorization (with operational switches disabled)
+2. ~~Production environment setup~~ ✓ COMPLETE (2026-11-29)
+3. ~~Production baseline verification~~ ✓ COMPLETE (41 active, 1 future, 33 revoked)
+4. Add `HR_PRODUCTION_DATABASE_URL` secret to `hr-production` environment
+5. **Authorize production dry-run** (`dry_run=true`)
+6. Review dry-run output and confirm production state
+7. Authorize production migration (`dry_run=false`, `confirm_migration_021=EXECUTE-021`)
+8. Post-migration verification
+9. Railway deployment authorization (with operational switches disabled)
 
 ---
 
@@ -384,6 +396,7 @@ These items require project owner input before work can begin.
 
 | Date | Author | Change |
 |------|--------|--------|
+| 2026-11-29 | Claude Code | Production baseline verified (41/1/33/75), environment confirmed, queries corrected |
 | 2026-11-29 | Claude Code | CI verification passed (Run 46291528233), add security gate documentation |
 | 2026-11-29 | Claude Code | Add --single-transaction to psql, input validation, SSL verification |
 | 2026-11-28 | Claude Code | Production migration failed via SQL Editor, root cause unresolved |
