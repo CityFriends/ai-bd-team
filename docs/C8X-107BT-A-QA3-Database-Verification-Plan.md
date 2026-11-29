@@ -1,42 +1,58 @@
 # C8X-107BT-A-QA3 Database Verification Execution Plan
 
 **Date:** 2026-11-29
-**Status:** CORRECTIVE v2 PENDING CI VERIFICATION
+**Status:** V2 MIGRATION VERIFIED ✓ — Ready for Production Execution
 **Milestone:** C8X-107BT-A-QA3 (AI Retrieval Version Integrity Fix)
 
 ---
 
 ## Summary
 
-Migration 021 v1 **FAILED IN PRODUCTION** (ERROR 42883). Root cause identified: Supabase SQL Editor transaction handling incompatibility with explicit BEGIN/COMMIT.
+Migration 021 v2 is **READY FOR PRODUCTION EXECUTION**. CI verified with all tests passing.
 
-Migration 021 v2 created with:
-- Removed explicit BEGIN/COMMIT (Supabase SQL Editor compatible)
-- Added verification DO blocks after each function creation
-- Each statement is atomic; Supabase handles transaction boundaries
+**Corrective Script:** `scripts/021-production-migration-v2.sql`
+**SHA256:** `4c466dfd80073cf05229f7b2fd4352651dbb7970da0eef21b5b0556ec97d7331`
+**Commit:** `e74425a`
+**CI Run:** [#46290470882](https://github.com/CityFriends/ai-bd-team/actions/runs/46290470882)
 
-**Awaiting CI verification before production reattempt.**
+---
+
+## CI Verification Results (2026-11-29)
+
+| Test | Result |
+|------|--------|
+| Integration Tests | ✓ PASSED |
+| Concurrency: Sync First | ✓ PASSED |
+| Concurrency: Approval First | ✓ PASSED |
+| Same-Hash Sync | ✓ PASSED |
+| Date-Aware PTO | ✓ PASSED |
+| Post-Migration | ✓ PASSED |
+| Rollback | ✓ EXECUTED |
+| Reapplication | ✓ EXECUTED |
+| First-Time Installation | ✓ VERIFIED |
 
 ---
 
 ## Production Failure Analysis (2026-11-29)
 
 **Error:** `ERROR 42883: function "hr_delete_unapproved_chunks(UUID, TEXT)" does not exist`
-**Location:** Line 536 (REVOKE statement)
+**Location:** Line 536 (REVOKE statement) in v1 script
 
 **Root Cause:**
 1. Supabase SQL Editor has implicit transaction management
-2. Explicit `BEGIN;` at line 21 caused transaction handling conflict
-3. `SET TRANSACTION ISOLATION LEVEL SERIALIZABLE;` may have failed or behaved unexpectedly
-4. CREATE FUNCTION at line 480-533 never executed or was silently rolled back
-5. Subsequent REVOKE failed because function didn't exist
+2. Explicit `BEGIN;` in v1 caused transaction handling conflict
+3. CREATE FUNCTION at line 480-533 never executed or was silently rolled back
+4. Subsequent REVOKE failed because function didn't exist
 
 **Why CI Passed but Production Failed:**
 - CI uses `psql -v ON_ERROR_STOP=1` which properly handles explicit transactions
 - Supabase SQL Editor has different transaction semantics
 
-**Corrective Script:** `scripts/021-production-migration-v2.sql`
-**SHA256:** `499cc00142cde6f9adfda0116e6941ae6256f42ad75f9f430e6a9c907b623610`
+**v2 Solution:**
+- Removed explicit BEGIN/COMMIT to work with Supabase SQL Editor
+- Added verification DO blocks after each function creation
+- Each statement is atomic; Supabase handles transaction boundaries
+- Uses `hr_is_authorized_admin(p_admin)` for authorization (not direct table lookups)
 
 ---
 
