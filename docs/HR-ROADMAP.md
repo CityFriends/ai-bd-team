@@ -226,17 +226,23 @@ Key tests verified:
 
 **CI Note:** PR CI failures are pre-existing lint/format issues on `main`, unrelated to workflow. Workflow YAML is valid.
 
-### Verified Production Baseline (2026-11-29)
+### Verified Production Baseline (2026-12-01)
 
 | Metric | Value |
 |--------|-------|
+| Total approval records | 90 |
 | Active approvals | 41 |
 | Future approvals | 1 |
+| Expired approvals | 15 |
 | Revoked approvals | 33 |
-| Total approval records | 75 |
+| Non-revoked approvals | 57 |
+| Non-revoked with matching chunks | 57 |
+| Orphaned approvals | 0 |
 | `hr_delete_unapproved_chunks` | NOT EXISTS (expected) |
 | GitHub `hr-production` environment | Created |
 | Required reviewers | Enabled |
+
+**Note:** Previous 75-record count excluded 15 expired non-revoked approvals. Expired historical approvals and their associated chunks are preserved.
 
 ### Residual Risks
 
@@ -264,7 +270,7 @@ Key tests verified:
 
 1. ~~CI verification of revised workflow~~ ✓ PASSED (Run 46291528233)
 2. ~~Production environment setup~~ ✓ COMPLETE (2026-11-29)
-3. ~~Production baseline verification~~ ✓ COMPLETE (41 active, 1 future, 33 revoked)
+3. ~~Production baseline verification~~ ✓ COMPLETE (90 total: 41 active, 1 future, 15 expired, 33 revoked)
 4. ~~Workflow-only PR created~~ ✓ PR #19 (2026-12-01)
 5. **Merge workflow-only PR #19** (requires authorization)
 6. Add `HR_PRODUCTION_DATABASE_URL` secret to `hr-production` environment
@@ -407,11 +413,139 @@ These items require project owner input before work can begin.
 
 ---
 
+## Incidents
+
+### INC-001: BD Assistant Responding to HR Leadership Channel (2026-12-01)
+
+**Status:** ROOT CAUSE CONFIRMED — Pending Remediation
+
+**Symptom:** FFTC assistant (BD team agents) responding to messages in HR leadership channel.
+
+**Owner Verification (2026-12-01):**
+- ✗ FFTC Assistant IS listed under Apps in HR leadership channel
+- ✗ `SLACK_CHANNEL_ID` is NOT present in Railway variables
+
+**Root Cause:**
+
+| Issue | Location | Impact |
+|-------|----------|--------|
+| **No channel filtering on @mentions** | `src/live/agent.ts:357-384` | Responds to ANY channel where bot is a member |
+| **Missing SLACK_CHANNEL_ID** | Railway config | `this.channelId = ''` (empty string default at line 268) |
+| **BD app in HR channel** | Slack workspace | Bot receives all HR channel events |
+
+The `app_mention` handler at `src/live/agent.ts:357-384` processes @mentions without any channel validation:
+
+```typescript
+this.app.event('app_mention', async ({ event }) => {
+  // NO CHANNEL CHECK - responds regardless of which channel
+  const message = await this.parseIncomingMessage(event);
+  if (message) {
+    await this.handleMessage(message);  // Processes and responds
+  }
+});
+```
+
+**Data Contamination Assessment:**
+
+BD Supabase tables that may contain HR channel data:
+| Table | Fields at Risk |
+|-------|----------------|
+| `agent_thread_participation` | `channel_id`, `thread_ts` |
+| `agent_memory` | `response_text`, `message_ts`, `thread_ts` |
+| `agent_handoffs` | `context_summary`, `thread_ts` |
+
+**Immediate Containment (Authorized):**
+
+1. **Remove FFTC Assistant from HR leadership channel** in Slack workspace
+   - This prevents further processing immediately
+   - Does not affect FFTC functionality in other channels
+
+**Additional Remediation (Requires Authorization):**
+
+| Action | Scope | Authorization |
+|--------|-------|---------------|
+| Add `SLACK_CHANNEL_ID` to Railway | BD config | Project owner |
+| Audit BD Supabase for HR channel IDs | Data cleanup | Project owner |
+| Delete HR-related records from BD tables | Data cleanup | Project owner |
+| Add channel filtering to `app_mention` handler | Code fix | Development |
+
+**Code Fix Required (Future):**
+
+Add channel validation to `app_mention` handler in `src/live/agent.ts`:
+
+```typescript
+this.app.event('app_mention', async ({ event }) => {
+  const msg = event as any;
+
+  // ADD: Channel filtering
+  if (this.channelId && msg.channel !== this.channelId) {
+    console.log(`${this.displayName}: Ignoring mention in wrong channel`);
+    return;
+  }
+
+  // ... existing code
+});
+```
+
+**Resolution Gates:**
+
+| Gate | Status | Date |
+|------|--------|------|
+| Root cause identified | ✓ | 2026-12-01 |
+| Remove FFTC from HR channel | PENDING | — |
+| Add SLACK_CHANNEL_ID to Railway | PENDING | — |
+| BD Supabase audit | PENDING | — |
+| Code fix for channel filtering | PENDING | — |
+
+---
+
+## December 15 Launch Timeline
+
+**Target Date:** 2026-12-15 (Employee Rollout)
+**Business Days Remaining:** 10 (as of 2026-12-01)
+
+### Critical Path
+
+| Step | Dependency | Estimated Effort | Owner |
+|------|------------|------------------|-------|
+| 1. Merge PR #19 | Authorization | < 1 day | Project Owner |
+| 2. Add database secret | PR #19 merged | < 1 day | Project Owner |
+| 3. Production dry-run | Secret configured | < 1 day | Project Owner |
+| 4. Migration 021 execution | Dry-run approved | < 1 day | Project Owner |
+| 5. Railway deployment | Migration verified | < 1 day | Project Owner |
+| 6. BD/HR channel audit | INC-001 | 1-2 days | Project Owner |
+| 7. Content remediation (38 pages) | Migration deployed | 3-5 days | HR Team |
+| 8. Branding customization | — | 1-2 days | Development |
+| 9. Security review | All above | 1-2 days | Project Owner |
+| 10. Employee rollout | All above | 1 day | Project Owner |
+
+### Risk Assessment
+
+| Risk | Impact | Likelihood | Mitigation |
+|------|--------|------------|------------|
+| Content remediation delays | High | Medium | Prioritize Phase 1 (Healthcare) only |
+| Channel audit reveals config issue | Medium | Low | Straightforward Slack fix |
+| Branding scope creep | Medium | Medium | Define branding requirements upfront |
+| Authorization bottlenecks | High | Medium | Sequential approvals blocking path |
+
+### Minimum Viable Launch (Fallback)
+
+If December 15 is firm, minimum scope:
+- Migration 021 deployed
+- Phase 1 content only (Healthcare Benefits)
+- Basic branding (name change only)
+- Pilot users only (no general employee access)
+
+---
+
 ## Change Log
 
 | Date | Author | Change |
 |------|--------|--------|
-| 2026-11-29 | Claude Code | Production baseline verified (41/1/33/75), environment confirmed, queries corrected |
+| 2026-12-01 | Claude Code | INC-001 root cause confirmed: missing channel filter in app_mention, FFTC in HR channel, missing SLACK_CHANNEL_ID |
+| 2026-12-01 | Claude Code | Add INC-001 investigation (BD/HR channel isolation), December 15 timeline analysis |
+| 2026-12-01 | Claude Code | Correct baseline to 90 total (41 active, 1 future, 15 expired, 33 revoked) |
+| 2026-11-29 | Claude Code | Production baseline verified, environment confirmed, queries corrected |
 | 2026-11-29 | Claude Code | CI verification passed (Run 46291528233), add security gate documentation |
 | 2026-11-29 | Claude Code | Add --single-transaction to psql, input validation, SSL verification |
 | 2026-11-28 | Claude Code | Production migration failed via SQL Editor, root cause unresolved |

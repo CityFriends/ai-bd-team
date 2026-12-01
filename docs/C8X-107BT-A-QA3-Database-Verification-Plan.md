@@ -12,11 +12,13 @@ Migration 021 production execution failed on 2026-11-28 via Supabase SQL Editor.
 
 **CI verification passed:** Run 46291528233 (2026-11-29)
 
-**Production environment verified (2026-11-29):**
+**Production environment verified (2026-12-01):**
 - GitHub `hr-production` environment created
 - Required reviewers protection enabled
 - `hr_delete_unapproved_chunks` does NOT exist (expected pre-021 state)
-- Approval baseline: 41 active, 1 future, 33 revoked, 75 total
+- Approval baseline reconciled: 90 total (41 active, 1 future, 15 expired, 33 revoked)
+- Non-revoked approvals with matching chunks: 57/57 (0 orphaned)
+- Function permissions: PASS
 
 ---
 
