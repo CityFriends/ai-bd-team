@@ -7,12 +7,19 @@ name: HR Production Migration 021
 # - Migration: 021
 # - File: src/hr/migrations/021_ai_retrieval_version_integrity.sql
 # - SHA256: f59d6717c27470cd56716f778542e5f57de8317197119965fc65b1bae236f72c
+# - Tested commit: 91ec6fc (CI run 46291528233)
+#
+# DISPATCH BEHAVIOR:
+# - This workflow must exist on main for the "Run workflow" button to appear
+# - When dispatched, select the branch containing the tested migration
+# - The workflow checks out that branch's commit (ref: github.sha)
+# - Migration file and checksum are verified from the dispatched branch
 #
 # SAFETY CONTROLS:
 # - Protected production environment with required approval
 # - Environment-scoped database credentials (not in repository)
 # - Hardcoded migration identity (file path and checksum)
-# - Project reference validation (vzrlnshdxrupukzhfllf)
+# - Exact project reference validation (postgres.vzrlnshdxrupukzhfllf)
 # - TLS certificate and hostname verification (sslmode=verify-full)
 # - Read-only transaction for dry-run queries
 # - Single transaction execution with ON_ERROR_STOP
@@ -118,17 +125,25 @@ jobs:
           echo "DATABASE CONNECTION VALIDATION"
           echo "═══════════════════════════════════════════════════════════════"
 
-          # Validate project reference without exposing full URL
-          # Extract host from DATABASE_URL and verify it contains expected project ref
-          if ! echo "$DATABASE_URL" | grep -q "$EXPECTED_PROJECT_REF"; then
-            echo "::error::Database URL does not contain expected project reference"
-            echo "::error::Expected project: $EXPECTED_PROJECT_REF"
+          # Extract username from DATABASE_URL (format: postgres.[project-ref])
+          # Supabase pooler format: postgresql://postgres.[project-ref]:[password]@...
+          EXTRACTED_USER=$(echo "$DATABASE_URL" | sed -n 's|.*://\([^:]*\):.*|\1|p')
+          EXPECTED_USER="postgres.${EXPECTED_PROJECT_REF}"
+
+          echo "Expected username: $EXPECTED_USER"
+          echo "Extracted username: $EXTRACTED_USER"
+
+          if [ "$EXTRACTED_USER" != "$EXPECTED_USER" ]; then
+            echo "::error::Database username does not match expected project"
+            echo "::error::Expected: $EXPECTED_USER"
+            echo "::error::Got: $EXTRACTED_USER"
             exit 1
           fi
-          echo "✓ Project reference validated: $EXPECTED_PROJECT_REF"
+          echo "✓ Project reference validated (exact match): $EXPECTED_PROJECT_REF"
 
           # Verify TLS connection with certificate validation
-          # sslmode=verify-full validates certificate and hostname
+          # sslmode=verify-full validates server certificate and hostname
+          # Note: Supabase pooler uses valid certificates for *.pooler.supabase.com
           psql "$DATABASE_URL?sslmode=verify-full" -v ON_ERROR_STOP=1 -c "
             SELECT
               CASE WHEN ssl THEN '✓ TLS connection active' ELSE '✗ TLS NOT ACTIVE' END as tls_status,
