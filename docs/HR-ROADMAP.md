@@ -210,8 +210,21 @@ Key tests verified:
 | CI verification (revised workflow) | ✓ | 2026-11-29 |
 | Production environment setup | ✓ | 2026-11-29 |
 | Production baseline verification | ✓ | 2026-11-29 |
+| Workflow-only PR | ✓ PR #19 | 2026-12-01 |
+| **Workflow-only PR merge** | PENDING | — |
 | **Production dry-run authorization** | PENDING | — |
 | Production migration authorization | PENDING | — |
+
+### Workflow-Only PR
+
+| Field | Value |
+|-------|-------|
+| PR | https://github.com/CityFriends/ai-bd-team/pull/19 |
+| Branch | `workflow/hr-production-migration-021` |
+| Changed file | `.github/workflows/hr-production-migration.yml` |
+| Railway impact | None (workflow file, not application code) |
+
+**CI Note:** PR CI failures are pre-existing lint/format issues on `main`, unrelated to workflow. Workflow YAML is valid.
 
 ### Verified Production Baseline (2026-11-29)
 
@@ -252,12 +265,14 @@ Key tests verified:
 1. ~~CI verification of revised workflow~~ ✓ PASSED (Run 46291528233)
 2. ~~Production environment setup~~ ✓ COMPLETE (2026-11-29)
 3. ~~Production baseline verification~~ ✓ COMPLETE (41 active, 1 future, 33 revoked)
-4. Add `HR_PRODUCTION_DATABASE_URL` secret to `hr-production` environment
-5. **Authorize production dry-run** (`dry_run=true`)
-6. Review dry-run output and confirm production state
-7. Authorize production migration (`dry_run=false`, `confirm_migration_021=EXECUTE-021`)
-8. Post-migration verification
-9. Railway deployment authorization (with operational switches disabled)
+4. ~~Workflow-only PR created~~ ✓ PR #19 (2026-12-01)
+5. **Merge workflow-only PR #19** (requires authorization)
+6. Add `HR_PRODUCTION_DATABASE_URL` secret to `hr-production` environment
+7. **Authorize production dry-run** (dispatch from QA3 branch, `dry_run=true`)
+8. Review dry-run output and confirm production state
+9. Authorize production migration (`dry_run=false`, `confirm_migration_021=EXECUTE-021`)
+10. Post-migration verification
+11. Railway deployment authorization (with operational switches disabled)
 
 ---
 

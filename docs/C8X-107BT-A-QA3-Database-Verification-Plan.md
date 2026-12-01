@@ -328,24 +328,47 @@ LEFT JOIN hr_knowledge_chunks c ON c.page_id = a.knowledge_page_id
 WHERE a.revoked_at IS NULL
 GROUP BY p.title, a.approved_content_hash
 ORDER BY status DESC, p.title;
+
+-- Summary count
+SELECT
+  COUNT(*) FILTER (WHERE chunk_count > 0) as approvals_with_chunks,
+  COUNT(*) FILTER (WHERE chunk_count = 0) as orphaned_approvals
+FROM (
+  SELECT a.id, COUNT(c.id) as chunk_count
+  FROM hr_page_approvals a
+  LEFT JOIN hr_knowledge_chunks c ON c.page_id = a.knowledge_page_id
+    AND c.page_content_hash = a.approved_content_hash
+  WHERE a.revoked_at IS NULL
+  GROUP BY a.id
+) sub;
 ```
 
-### 4. Migration Tracking
+### 4. Function Permissions
 
 ```sql
--- Check if migration tracking table exists and 021 status
+-- Function permissions (pre-021 state)
+SELECT
+  p.proname as function_name,
+  has_function_privilege('service_role', p.oid, 'EXECUTE') as service_role,
+  has_function_privilege('hr_reader', p.oid, 'EXECUTE') as hr_reader,
+  has_function_privilege('anon', p.oid, 'EXECUTE') as anon
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'public'
+  AND p.proname IN ('hr_retrieve_knowledge_v3', 'hr_approve_knowledge_page', 'hr_policy_date');
+```
+
+### 5. Migration Tracking
+
+```sql
+-- Check if migration tracking table exists
 SELECT
   CASE WHEN EXISTS (
     SELECT 1 FROM information_schema.tables
     WHERE table_schema = 'public' AND table_name = 'hr_migration_history'
   ) THEN 'Migration tracking table exists'
-  ELSE 'No migration tracking table'
+  ELSE 'No migration tracking table (expected)'
   END as tracking_status;
-
--- If table exists:
-SELECT * FROM hr_migration_history
-WHERE migration_id LIKE '02%'
-ORDER BY applied_at DESC;
 ```
 
 ---
