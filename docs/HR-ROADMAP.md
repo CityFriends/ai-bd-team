@@ -445,6 +445,29 @@ this.app.event('app_mention', async ({ event }) => {
 });
 ```
 
+**Code Defect: DEF-001 (Confirmed)**
+
+The `app_mention` handler at `src/live/agent.ts:357-384` lacks both channel and bot filtering:
+
+| Missing Check | Impact |
+|---------------|--------|
+| Channel filter | Responds to @mentions in ANY channel where bot is a member |
+| Bot filter | Responds to @mentions from integration bots (Notion, etc.) |
+
+This is a **fail-open** defect. When `SLACK_CHANNEL_ID` is absent:
+- `this.channelId = ''` (empty string default at line 268)
+- Channel comparison is never true
+- BUT `app_mention` bypasses channel check entirely
+
+**Notion Integration Message Analysis:**
+
+| Event Type | Has bot_id | Has subtype | Filtered by message handler | Filtered by app_mention |
+|------------|------------|-------------|----------------------------|------------------------|
+| Notion notification | Yes | `bot_message` | ✓ Filtered (line 433) | ✗ NOT filtered |
+| Notion with @mention | Yes | `bot_message` | ✓ Filtered | ✗ NOT filtered |
+
+**Conclusion:** If Notion integration @mentions a BD agent in HR channel, `app_mention` handler will process and respond. The defect explains automated Notion message responses.
+
 **Data Contamination Assessment:**
 
 BD Supabase tables that may contain HR channel data:
@@ -459,6 +482,7 @@ BD Supabase tables that may contain HR channel data:
 1. **Remove FFTC Assistant from HR leadership channel** in Slack workspace
    - This prevents further processing immediately
    - Does not affect FFTC functionality in other channels
+   - Sufficient to prevent further Notion notification processing
 
 **Additional Remediation (Requires Authorization):**
 
@@ -469,33 +493,112 @@ BD Supabase tables that may contain HR channel data:
 | Delete HR-related records from BD tables | Data cleanup | Project owner |
 | Add channel filtering to `app_mention` handler | Code fix | Development |
 
-**Code Fix Required (Future):**
+**Minimal Fail-Closed Fix (DEF-001):**
 
-Add channel validation to `app_mention` handler in `src/live/agent.ts`:
+Location: `src/live/agent.ts:357-384`
 
 ```typescript
+// Handle @mentions
 this.app.event('app_mention', async ({ event }) => {
   const msg = event as any;
+  const messageId = msg.ts;
 
-  // ADD: Channel filtering
-  if (this.channelId && msg.channel !== this.channelId) {
-    console.log(`${this.displayName}: Ignoring mention in wrong channel`);
+  // FAIL-CLOSED: Require explicit channel configuration
+  if (!this.channelId) {
+    console.error(`${this.displayName}: SLACK_CHANNEL_ID not configured - ignoring mention`);
     return;
   }
+
+  // Channel filtering (fail-closed)
+  if (msg.channel !== this.channelId) {
+    console.log(`${this.displayName}: Ignoring mention in channel ${msg.channel} (expected ${this.channelId})`);
+    return;
+  }
+
+  // Bot filtering (prevent integration loops)
+  if (msg.bot_id || msg.subtype === 'bot_message') {
+    console.log(`${this.displayName}: Ignoring bot mention (bot_id=${msg.bot_id})`);
+    return;
+  }
+
+  // Dedupe: skip if we already processed this message
+  if (this.processedMessages.has(messageId)) return;
+  this.processedMessages.add(messageId);
 
   // ... existing code
 });
 ```
+
+**Regression Tests Required:**
+
+| Test | Assertion |
+|------|-----------|
+| `app_mention with missing SLACK_CHANNEL_ID` | Returns immediately, no processing |
+| `app_mention in wrong channel` | Returns immediately, logs channel mismatch |
+| `app_mention from bot (has bot_id)` | Returns immediately, no processing |
+| `app_mention from integration (subtype=bot_message)` | Returns immediately, no processing |
+| `app_mention in correct channel from human` | Processes normally |
 
 **Resolution Gates:**
 
 | Gate | Status | Date |
 |------|--------|------|
 | Root cause identified | ✓ | 2026-12-01 |
+| Defect documented (DEF-001) | ✓ | 2026-12-01 |
 | Remove FFTC from HR channel | PENDING | — |
 | Add SLACK_CHANNEL_ID to Railway | PENDING | — |
 | BD Supabase audit | PENDING | — |
-| Code fix for channel filtering | PENDING | — |
+| Code fix authorized | PENDING | — |
+| Fix implemented | PENDING | — |
+| Regression tests pass | PENDING | — |
+
+---
+
+## PR #19 Merge Gate Evidence
+
+### Railway Deployment Trigger
+
+Railway deploys on push to main branch (standard configuration):
+
+| File | Deployment Trigger |
+|------|-------------------|
+| `railway.json` | `startCommand: "npm run start:prod"` |
+| `railway-hr.json` | `startCommand: "node dist/hr/index.js"` |
+
+PR #19 adds `.github/workflows/hr-production-migration.yml` only. No Railway config changes. No automatic deployment trigger from workflow file merge.
+
+### PR CI Failure Comparison
+
+| Branch | Run | format-check | build (20.x) |
+|--------|-----|--------------|--------------|
+| PR #19 | 46755588706 | ✗ Check formatting | ✗ Lint |
+| main | 46058917829 | ✗ Check formatting | ✗ Lint |
+
+**Conclusion:** PR #19 CI failures are identical to main branch failures. Pre-existing lint/format issues, not workflow-related.
+
+### Immutable Migration Checkout
+
+Workflow uses exact commit checkout (`hr-production-migration.yml:75-79`):
+
+```yaml
+- name: Checkout code
+  uses: actions/checkout@v4
+  with:
+    ref: ${{ github.sha }}  # Immutable - dispatched commit
+```
+
+### Migration Tracking Verification
+
+Pre-migration and post-migration SQL scripts exist:
+- `scripts/021-pre-migration-verification.sql`
+- `scripts/021-post-migration-verification.sql`
+
+Post-migration verification checks:
+1. `hr_retrieve_knowledge_v3` uses `c.page_content_hash` (not `p.content_hash`)
+2. `hr_delete_unapproved_chunks` exists with advisory locking
+3. `hr_approve_knowledge_page` has advisory locking
+4. Permissions: `anon` and `authenticated` cannot EXECUTE
+5. Healthcare and PTO retrieval simulation
 
 ---
 
@@ -503,38 +606,89 @@ this.app.event('app_mention', async ({ event }) => {
 
 **Target Date:** 2026-12-15 (Employee Rollout)
 **Business Days Remaining:** 10 (as of 2026-12-01)
+**Scope:** Full HR knowledge coverage (38 pages, 98,325 chars)
 
 ### Critical Path
 
-| Step | Dependency | Estimated Effort | Owner |
-|------|------------|------------------|-------|
-| 1. Merge PR #19 | Authorization | < 1 day | Project Owner |
-| 2. Add database secret | PR #19 merged | < 1 day | Project Owner |
-| 3. Production dry-run | Secret configured | < 1 day | Project Owner |
-| 4. Migration 021 execution | Dry-run approved | < 1 day | Project Owner |
-| 5. Railway deployment | Migration verified | < 1 day | Project Owner |
-| 6. BD/HR channel audit | INC-001 | 1-2 days | Project Owner |
-| 7. Content remediation (38 pages) | Migration deployed | 3-5 days | HR Team |
-| 8. Branding customization | — | 1-2 days | Development |
-| 9. Security review | All above | 1-2 days | Project Owner |
-| 10. Employee rollout | All above | 1 day | Project Owner |
+| Step | Dependency | Automated | Human | Owner |
+|------|------------|-----------|-------|-------|
+| 1. Merge PR #19 | Authorization | — | < 1 day | Project Owner |
+| 2. Add database secret | PR #19 merged | — | < 1 hr | Project Owner |
+| 3. Production dry-run | Secret configured | 5 min | 1 hr review | Project Owner |
+| 4. Migration 021 execution | Dry-run approved | 5 min | 1 hr verify | Project Owner |
+| 5. Railway deployment | Migration verified | — | < 1 day | Project Owner |
+| 6. INC-001 containment | — | — | 1 hr | Project Owner |
+| 7. Content extraction (38 pages) | Migration deployed | 1-2 hrs | — | Automated |
+| 8. Batch A+B approval (28 pages) | Extraction complete | — | 2-4 hrs | HR Team |
+| 9. Individual review (5 pages) | — | — | 4-8 hrs | HR Team |
+| 10. Sensitive pages (5 pages) | — | — | 2-4 hrs | HR Team |
+| 11. Branding customization | — | 2-4 hrs | 1 hr review | Development |
+| 12. Security review | All above | — | 2-4 hrs | Project Owner |
+| 13. Employee rollout | All above | — | 1 day | Project Owner |
+
+### Full Knowledge Coverage Assessment
+
+**Inventory Status:** Exhaustive (38 pages identified in `docs/HR-Remediation-Inventory.md`)
+
+| Tier | Pages | Characters | Remediation Type |
+|------|-------|------------|------------------|
+| 1 (Critical) | 4 | 53,653 | Individual review required |
+| 2 (Significant) | 16 | 36,893 | Batch review with sampling |
+| 3 (Minor) | 18 | 7,779 | Batch approval |
+| **Total** | **38** | **98,325** | — |
+
+### Why Pages Require Remediation
+
+| Cause | Affected Pages | Resolution |
+|-------|----------------|------------|
+| Incomplete extraction (shallow vs deep) | All 38 | Re-extract with deep extraction |
+| Missing nested toggle content | ~20 | Automated extraction |
+| Missing table content | ~10 | Automated Markdown conversion |
+| Missing callout/quote content | ~15 | Automated extraction |
+
+**None require manual content editing.** Remediation is:
+1. **Automated:** Re-extract content with full depth
+2. **Manual:** Approve extracted content
+
+### Automated vs Manual Work
+
+| Phase | Work Type | Effort | Parallelizable |
+|-------|-----------|--------|----------------|
+| Content extraction | Automated | 1-2 hrs total | Yes (38 parallel) |
+| Chunk generation | Automated | Included above | Yes |
+| Hash computation | Automated | Included above | Yes |
+| Batch A approval (14 routine) | Human approval | 1-2 hrs | Yes |
+| Batch B approval (11 operational) | Human approval | 1-2 hrs | Yes |
+| Batch C approval (4 leave) | Human approval | 1 hr | Yes |
+| Individual review (5 sensitive) | Human review + approval | 4-8 hrs | Sequential |
+
+### Batch Processing Capability
+
+Existing infrastructure supports parallel processing:
+
+| Component | Capability |
+|-----------|------------|
+| `syncPageContent()` | Individual page extraction |
+| `hr_approve_knowledge_page()` | Batch approval RPC |
+| `hr_stage_future_policy()` | Date-aware staging |
+| Chunk upsert | Idempotent, conflict-safe |
+
+**Parallel batch plan:**
+1. Run extraction for all 38 pages (automated, ~2 min each)
+2. Stage extracted content with new hashes
+3. Approve Batch A (14 pages) in single call
+4. Approve Batch B (11 pages) in single call
+5. Approve Batch C (4 pages) after Parental Leave review
+6. Individual review and approval (5 sensitive pages)
 
 ### Risk Assessment
 
 | Risk | Impact | Likelihood | Mitigation |
 |------|--------|------------|------------|
-| Content remediation delays | High | Medium | Prioritize Phase 1 (Healthcare) only |
-| Channel audit reveals config issue | Medium | Low | Straightforward Slack fix |
-| Branding scope creep | Medium | Medium | Define branding requirements upfront |
-| Authorization bottlenecks | High | Medium | Sequential approvals blocking path |
-
-### Minimum Viable Launch (Fallback)
-
-If December 15 is firm, minimum scope:
-- Migration 021 deployed
-- Phase 1 content only (Healthcare Benefits)
-- Basic branding (name change only)
-- Pilot users only (no general employee access)
+| Extraction failures | Medium | Low | Re-run individual pages |
+| Approval conflicts | Medium | Low | Sequential approval for sensitive |
+| Human review delays | High | Medium | Prioritize by sensitivity |
+| Authorization bottlenecks | High | Medium | Batch authorizations where possible |
 
 ---
 
@@ -542,6 +696,7 @@ If December 15 is firm, minimum scope:
 
 | Date | Author | Change |
 |------|--------|--------|
+| 2026-12-01 | Claude Code | PR #19 merge evidence, DEF-001 documented, full knowledge coverage assessment |
 | 2026-12-01 | Claude Code | INC-001 root cause confirmed: missing channel filter in app_mention, FFTC in HR channel, missing SLACK_CHANNEL_ID |
 | 2026-12-01 | Claude Code | Add INC-001 investigation (BD/HR channel isolation), December 15 timeline analysis |
 | 2026-12-01 | Claude Code | Correct baseline to 90 total (41 active, 1 future, 15 expired, 33 revoked) |

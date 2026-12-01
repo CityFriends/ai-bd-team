@@ -84,6 +84,13 @@ A milestone must not be reported as closed until its acceptance criteria and doc
 - Advisory locking serializes operations per page (migration 021)
 - Never run approval workflow while sync is active on same page (pre-021)
 
+## Incidents and Defects
+
+| ID | Description | Status | Location |
+|----|-------------|--------|----------|
+| INC-001 | BD Assistant responding to HR leadership channel | Pending containment | `docs/HR-ROADMAP.md` |
+| DEF-001 | Missing channel/bot filter in `app_mention` handler | Documented, pending fix | `src/live/agent.ts:357-384` |
+
 ## Source of Truth
 
 | Artifact | Location |
