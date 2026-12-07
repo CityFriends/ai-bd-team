@@ -88,9 +88,12 @@ A milestone must not be reported as closed until its acceptance criteria and doc
 
 | ID | Description | Status | Location |
 |----|-------------|--------|----------|
-| INC-001 | BD Assistant responding to HR leadership channel | Pending containment | `docs/HR-ROADMAP.md` |
-| DEF-001 | Missing channel/bot filter in `app_mention` handler | Documented, pending fix | `src/live/agent.ts:357-384` |
-| GAP-01 | "travel emergency" routes to Travel Policy (no stemming in keyword extraction) | Recorded, asserted in tests, fix pending authorization | `docs/HR-MVP-Coverage-Manifest.md` |
+| INC-001 | BD Assistant responding to HR leadership channel | Contained (verified 2026-12-07); confidentiality assessment open | `docs/HR-ROADMAP.md` |
+| DEF-001 | Missing channel/bot filter in `app_mention` handler | Fix prepared on `dev/def-001-app-mention-fail-closed`, pending authorization | `src/live/agent.ts:357-384` |
+| GAP-01 | "travel emergency" routed to Travel Policy | Fixed in code (dev branch), not deployed | `docs/HR-MVP-Coverage-Manifest.md` |
+| DEF-002 | `message` handler lacks channel isolation (bot mentions, active threads) | Open | `src/live/agent.ts` |
+| SEC-001 | Production HR service_role key in plaintext in 7 local scripts; key also exposed in transcripts | Scripts remediated; rotation pending authorization | `docs/HR-ROADMAP.md` § Security Findings |
+| RISK-01 / RISK-02 | Approval revokes future approvals / partial chunk staging | Mitigated in application code; migration 022 prepared, not applied | `docs/HR-ROADMAP.md` Phase 5 |
 
 ## Source of Truth
 

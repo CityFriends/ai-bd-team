@@ -1,7 +1,7 @@
 # C8X-107BT-A-QA3 Database Verification Execution Plan
 
 **Date:** 2026-11-29 (updated 2026-12-07)
-**Status:** PRODUCTION_BASELINE_VERIFIED. Workflow pinned to the approved SHA; pending PR #19 merge authorization.
+**Status:** PR #19 MERGED (`acd1b64`, 2026-12-07). Migration 021 NOT applied. Pending dry-run prerequisites (see [Post-Merge Status and Dry-Run Instructions](#post-merge-status-and-dry-run-instructions-2026-12-07)).
 **Milestone:** C8X-107BT-A-QA3 (AI Retrieval Version Integrity Fix)
 
 > **2026-12-07 update:** The migration checkout is now pinned to the full approved commit SHA, and dispatch from `main` is enforced (PR #19 commit `5de1f68`). The sections on input validation and feature-branch dispatch are superseded. See [Final Migration Preparation (2026-12-07)](#final-migration-preparation-2026-12-07).
@@ -411,8 +411,12 @@ HR production has no migration history table, so the migration 021 state is work
 | Production environment setup | ✓ | 2026-11-29 |
 | Production baseline verification | ✓ | 2026-12-01 |
 | Workflow pinned to approved SHA (PR #19 `5de1f68`) | ✓ | 2026-12-07 |
-| Railway autodeploy disabled (owner, before merge) | PENDING | — |
-| PR #19 merge authorization | PENDING | — |
+| Railway autodeploy disabled (owner-confirmed) | ✓ | 2026-12-07 |
+| PR #19 merged (`acd1b64`, one-time CI exception) | ✓ | 2026-12-07 |
+| No Railway deployment after merge | ✓ | 2026-12-07 |
+| `hr-production` restricted to `main` | ✓ | 2026-12-07 |
+| `hr-production` required reviewers | **MISSING** | — |
+| PR #20 (Supabase root CA) merged | PENDING (draft) | — |
 | `HR_PRODUCTION_DATABASE_URL` secret | PENDING | — |
 | Production dry-run authorization | PENDING | — |
 | Production migration authorization | PENDING | — |
@@ -588,3 +592,61 @@ Record `retrieve_md5` and `approve_md5` before and after execution as the functi
 - `docs/HR-Version-Preservation-Architecture.md`
 - `docs/HR-ROADMAP.md`
 - `CLAUDE.md` (project instructions)
+
+---
+
+## Post-Merge Status and Dry-Run Instructions (2026-12-07)
+
+### PR #19 merge evidence
+
+| Check | Result |
+|-------|--------|
+| Final diff before merge | 1 file: `.github/workflows/hr-production-migration.yml` (+446). Byte-identical to the reviewed file; head `5de1f68` |
+| Merge | `acd1b64`, 2026-12-07 21:52:56Z, merge commit with `--match-head-commit 5de1f68` |
+| CI exception | One-time, owner-authorized. The failures were the documented pre-existing ones (run 47925385458 = `main` run 46058917829). |
+| Branch protection | Nothing bypassed or weakened. **`main` has no branch protection or rulesets** (FIND-01, recorded, not changed). |
+| Railway `fftc-hr` | Active deployment still `bea1f741…` (`f0818c4`, 2026-11-28). No new deployment as of 22:07Z. |
+| Railway `ai-bd-team` | Active deployment still `9c137ded…` (`a9148bd`, 2026-10-26). No new deployment as of 22:07Z. |
+| Pinned identity on `main` | `APPROVED_COMMIT_SHA=91ec6fca9166059b43d9e5b8563c1d9eee0f08e8`, `EXPECTED_CHECKSUM=f59d6717…f72c` |
+
+### `hr-production` environment (verified via GitHub API)
+
+| Setting | Before | After |
+|---------|--------|-------|
+| Deployment branches | "Protected branches only" (and `main` is unprotected, so **no branch could deploy**) | **Custom policy: `main` only** |
+| Required reviewers | **None** | **None. Owner action required.** |
+| Admin bypass | Allowed | Unchanged (owner decision) |
+| Secrets | None | None |
+
+Earlier records said "Required reviewers: Enabled". That is not the current state. Without reviewers, anyone with write access can dispatch the workflow and reach the production database with no approval pause.
+
+### Dry-run blocker: TLS root certificate (PR #20)
+
+The workflow uses `sslmode=verify-full` but installs no root certificate, and libpq refuses `verify-full` without one. The dry run would fail at **Validate database connection**. That failure is safe because it happens before any query. [PR #20](https://github.com/CityFriends/ai-bd-team/pull/20) (draft, +38/−0) installs the public Supabase Root 2021 CA, the same certificate the production HR reader pool already pins, and checks its fingerprint `80:70:25:AD:…:CA:FA`. Merging it needs review and authorization, and the same CI exception.
+
+### Owner instructions: credential and read-only dry run
+
+**A. Required reviewers (once)**
+1. GitHub → repository **Settings** → **Environments** → **hr-production**.
+2. Tick **Required reviewers**, add the approving owner(s), then **Save protection rules**.
+3. Optional: untick **Allow administrators to bypass configured protection rules**.
+
+**B. Database credential (environment-scoped)**
+1. Supabase dashboard → project `vzrlnshdxrupukzhfllf` → **Connect** → copy the **Session pooler** connection string (URI, port 5432).
+2. The username must be exactly `postgres.vzrlnshdxrupukzhfllf`; the workflow rejects anything else. Do **not** append `?sslmode=…` or any other query string, because the workflow adds its own.
+3. GitHub → **Settings** → **Environments** → **hr-production** → **Environment secrets** → **Add environment secret**. Name: `HR_PRODUCTION_DATABASE_URL`. Value: the URI with the password filled in.
+4. Do not add it as a repository secret.
+
+**C. Pre-checks**
+1. Run [`scripts/021-migration-state.sql`](../scripts/021-migration-state.sql) in the Supabase SQL Editor and confirm `migration_021_state = PRE_021`. The file contents are in [§ Final Migration Preparation 3](#3-read-only-migration-tracking-query).
+2. Confirm `HR_NOTION_SYNC_ENABLED` and `HR_APPROVAL_ACTIONS_ENABLED` are not `true` on `fftc-hr`, without editing any variables.
+3. Confirm PR #20 is merged.
+
+**D. Read-only dry run**
+1. GitHub → **Actions** → **HR Production Migration 021** → **Run workflow**.
+2. **Use workflow from: Branch: main**. Leave **dry_run** ticked and **confirm_migration_021** empty. Click **Run workflow**.
+3. Approve the `hr-production` deployment review when prompted.
+4. The log must show, in order: `✓ Dispatched from main`, `✓ Approved commit checked out` (`91ec6fca…`), `✓ Checksum verified`, `✓ Supabase root CA installed`, `✓ Project reference validated`, `✓ TLS connection active`, `✓ PREFLIGHT PASSED`, `BUG PRESENT: Page-level approval check`, `✓ NOT EXISTS (expected pre-021 state)`, `DRY RUN COMPLETE`.
+5. Every query runs inside `BEGIN READ ONLY`. Baseline snapshot, execution, and post-verification are skipped when `dry_run=true`.
+
+**Migration 021 execution remains separately unauthorized.**

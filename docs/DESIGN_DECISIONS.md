@@ -497,4 +497,27 @@ All 38 remediation pages are mandatory MVP scope. Each page belongs to exactly o
 
 ---
 
+## 18. HR Page Version Staging Integrity (2026-12-07, RISK-02)
+
+### Decision
+A page's `content_hash` only advances after every chunk for the new version is written and counted. Chunks are written in one bulk upsert, and every database error fails closed. A partial unapproved version is deleted and rewritten. A partial *approved* version raises an integrity error and is never modified automatically. Operator-run staging holds the `hr_wiki_sync` lease and processes pages one at a time.
+
+### Why
+The previous code ignored per-chunk insert errors and advanced the hash anyway. Later syncs then saw "chunks exist" and skipped, leaving the page permanently partial, and that partial version could be approved.
+
+### Trade-off Accepted
+Cross-statement atomicity (delete-other-versions, insert, page update) is still application-level. A single-transaction staging RPC is future work and needs a migration.
+
+---
+
+## 19. HR Approval Must Not Revoke Scheduled Future Approvals (2026-12-07, RISK-01)
+
+### Decision
+Coverage approvals go through `coverage-approval.ts`. Preflight blocks pages with future approvals, changed hashes, incomplete chunks, or individual-review requirements; a post-approval tripwire detects any reduction in future approvals. Migration 022 changes `hr_approve_knowledge_page` to revoke only approvals already in effect (`valid_from <= hr_policy_date()`).
+
+### Why
+Batch approval silently revoked scheduled policy versions, such as the 2027-01-01 PTO version. The application guard protects the coverage rollout now; 022 fixes the root cause for every caller.
+
+---
+
 *Design decisions log last updated: December 2026*

@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-07
 **Current Workstream:** C8X-107BT-A-QA3 (Version Integrity Fix), with C8X-107BK (full knowledge coverage) prepared in parallel
-**Status:** PRODUCTION_BASELINE_VERIFIED. Workflow pinned to the approved SHA; pending PR #19 merge authorization.
+**Status:** PR #19 MERGED (`acd1b64`, 2026-12-07), with no Railway deployment. Next gate: `hr-production` required reviewers, the database secret, and PR #20 (TLS CA), then dry-run authorization.
 **Launch target:** 2026-12-15. Full 38-page knowledge coverage is **mandatory MVP scope**.
 **Handover:** [`docs/HR-HANDOVER.md`](HR-HANDOVER.md)
 
@@ -131,7 +131,7 @@ The HR Knowledge System follows this agreed sequence:
 
 ## Phase 5: BT-A Final Verification and Deployment
 
-**Status:** ◐ PRODUCTION_BASELINE_VERIFIED — Pending Dry-Run Authorization
+**Status:** ◐ PR #19 MERGED. Migration 021 not applied. Pending dry-run prerequisites.
 
 ### Current Workstream
 
@@ -214,8 +214,13 @@ Key tests verified:
 | Production baseline verification | ✓ | 2026-11-29 |
 | Workflow-only PR | ✓ PR #19 | 2026-12-01 |
 | Migration checkout pinned to approved SHA | ✓ PR #19 `5de1f68` | 2026-12-07 |
-| **Railway autodeploy disabled (owner)** | PENDING | — |
-| **Workflow-only PR merge** | PENDING | — |
+| Railway autodeploy disabled (owner-confirmed, both services) | ✓ | 2026-12-07 |
+| Workflow-only PR merge (one-time CI exception, owner-authorized) | ✓ `acd1b64` | 2026-12-07 |
+| No Railway deployment after merge (verified 14 min post-merge) | ✓ | 2026-12-07 |
+| `hr-production` restricted to `main` (custom branch policy) | ✓ | 2026-12-07 |
+| **`hr-production` required reviewers (owner)** | **MISSING**: environment has none | — |
+| **PR #20: Supabase root CA for `verify-full` TLS** | DRAFT, needs review and merge authorization | — |
+| **`HR_PRODUCTION_DATABASE_URL` environment secret (owner)** | PENDING | — |
 | **Production dry-run authorization** | PENDING | — |
 | Production migration authorization | PENDING | — |
 
@@ -253,10 +258,10 @@ Key tests verified:
 
 | ID | Risk | Severity | Mitigation | Resolution Gate |
 |----|------|----------|------------|-----------------|
-| RISK-01 | Batch approval (`hr_approve_knowledge_page`) revokes ALL non-revoked approvals for a page, including scheduled future policy approvals | Medium | Do NOT use batch approval on pages containing scheduled future policy versions. Use `hr_stage_future_policy` for date-aware workflows. | Document in operational runbook before enabling `HR_APPROVAL_ACTIONS_ENABLED` |
-| RISK-02 | Multi-RPC sync workflow not proven safe against partial chunk insertion failures and concurrent sync operations | Medium | Keep `HR_NOTION_SYNC_ENABLED=false`. CI tests verify individual RPC atomicity but not complete TypeScript workflow. | Full end-to-end sync workflow testing required before enabling sync |
+| RISK-01 | Batch approval (`hr_approve_knowledge_page`) revokes ALL non-revoked approvals for a page, including scheduled future policy approvals | Medium | **MITIGATED (application, 2026-12-07):** `src/hr/knowledge/coverage-approval.ts` preflight blocks pages with future approvals, plus a post-approval tripwire (13 tests). **RESOLUTION PREPARED:** migration 022 (`022_preserve_future_approvals.sql`, SHA256 `6dd7cbef…324e`) verified on a local Postgres: 021 reproduces the defect, 022 fixes it, rollback restores it, re-apply passes. **Not applied.** | 022 applied (authorization) |
+| RISK-02 | Multi-RPC sync workflow not proven safe against partial chunk insertion failures and concurrent sync operations | Medium | **Defect confirmed in code:** chunk upserts were unchecked and the page hash advanced anyway, leaving permanently partial versions. **MITIGATED (application, 2026-12-07, not deployed):** `stagePageVersion` does a single bulk upsert, checks every error, verifies chunk count before advancing the hash, and repairs partial unapproved versions. The coverage pipeline holds the `hr_wiki_sync` lease and works one page at a time (11 + 7 tests). Residual: cross-statement DB atomicity needs a staging RPC (future migration). | `HR_NOTION_SYNC_ENABLED` stays off; coverage extraction only through the leased pipeline |
 
-**Operational Restrictions (until risks resolved):**
+**Operational Restrictions (until RISK-01/RISK-02 are fully resolved; the mitigations apply only to the coverage pipeline):**
 - Do NOT enable `HR_NOTION_SYNC_ENABLED`
 - Do NOT enable `HR_APPROVAL_ACTIONS_ENABLED`
 - Do NOT use batch approval on pages with scheduled future versions
@@ -278,9 +283,12 @@ Key tests verified:
 3. ~~Production baseline verification~~ ✓ COMPLETE (90 total: 41 active, 1 future, 15 expired, 33 revoked)
 4. ~~Workflow-only PR created~~ ✓ PR #19 (2026-12-01)
 4a. ~~Pin migration checkout to approved commit SHA~~ ✓ `5de1f68` (2026-12-07)
-4b. **Owner: disable Railway autodeploy on `fftc-hr` and `ai-bd-team`** (verification plan § Final Migration Preparation 2)
-5. **Merge workflow-only PR #19** (requires authorization), then confirm no Railway deployment
-6. Add `HR_PRODUCTION_DATABASE_URL` secret to `hr-production` environment (requires authorization)
+4b. ~~Owner: disable Railway autodeploy on `fftc-hr` and `ai-bd-team`~~ ✓ owner-confirmed (2026-12-07)
+5. ~~Merge workflow-only PR #19~~ ✓ `acd1b64` (2026-12-07). No Railway deployment (verified).
+5a. ~~Restrict `hr-production` to `main`~~ ✓ (2026-12-07)
+5b. **Owner: add required reviewers to `hr-production`.** None are configured.
+5c. **Review and merge PR #20** (Supabase root CA). Without it the dry run fails at TLS verification (fails safe).
+6. **Owner: add the `HR_PRODUCTION_DATABASE_URL` environment secret** (verification plan § Dry-Run Instructions)
 7. **Authorize production dry-run** (dispatch from **main**, `dry_run=true`). Run `scripts/021-migration-state.sql` first and expect `PRE_021`.
 8. Review dry-run output and confirm production state
 9. Authorize production migration (`dry_run=false`, `confirm_migration_021=EXECUTE-021`)
@@ -335,11 +343,17 @@ Authoritative: [`docs/HR-MVP-Coverage-Manifest.md`](HR-MVP-Coverage-Manifest.md)
 
 | Layer | File | Result (2026-12-07) |
 |-------|------|---------------------|
-| Manifest integrity and offline retrieval routing (CI) | `src/hr/__tests__/coverage-acceptance.test.ts` | ✓ 52/52 (37 of 38 pages route correctly; 1 known gap asserted) |
+| Manifest integrity and offline retrieval routing (CI) | `src/hr/__tests__/coverage-acceptance.test.ts` | ✓ 52/52: **38 of 38 pages route correctly** after the GAP-01 fix |
+| GAP-01 regression (singular/plural, wrong-page routing) | `src/hr/__tests__/gap-01-travel-emergency.test.ts` | ✓ 11/11 |
+| Pipeline: extraction, review, approval units | `src/hr/__tests__/coverage-pipeline.test.ts` | ✓ 7/7 |
 | Per-page publication status (read-only SQL) | `scripts/coverage-publication-status.sql` | Not run (owner) |
 | Live retrieval (production, gated) | `scripts/coverage-acceptance-live.ts` | Not run (needs authorization) |
 
-**GAP-01 (open):** "What should I do in a travel emergency?" returns **Travel Policy** instead of **Travel Emergencies Guidelines**. Keyword extraction does no stemming. The fix needs authorization (`src/hr/llm/keyword-extractor.ts`).
+**GAP-01: FIX IMPLEMENTED, not deployed.** Root cause: (1) `%emergency%` does not match "Emergencies"; (2) every travel question was expanded with the synonym "travel policy", which gave the Travel Policy page the top title bonus (this would misroute in production too, not only in the synthetic test). Fix: a 2-entry targeted change in `HR_SYNONYMS` (`src/hr/llm/keyword-extractor.ts`) that adds the singular/plural bridge and suppresses the "travel policy" expansion only when the question mentions emergencies. No other ranking changes. Ordinary travel and emergency-communication questions still route as before.
+
+### Coverage Pipeline (prepared, not executed)
+
+`scripts/coverage-pipeline.ts` (logic in `src/hr/knowledge/coverage-pipeline.ts`): `resolve` → `extract` (dry-run by default; `--execute` needs `HR_COVERAGE_EXTRACT_AUTHORIZED=C8X-107BK:<GROUP>` and migration 021 `APPLIED`, and holds the sync lease) → `review` (packet with digest, sensitive-term flags, future approvals) → `approve` (needs `HR_COVERAGE_APPROVAL_AUTHORIZED=C8X-107BK:<GROUP>` and the reviewed digest; batch only for routine pages without future approvals; sensitive and flagged pages go one at a time). Indexing happens on write. Validation: `coverage-publication-status.sql` and `coverage-acceptance-live.ts`. Approval does not grant employee access.
 
 ### Execution Constraints
 
@@ -442,7 +456,7 @@ These items require project owner input before work can begin.
 
 ### INC-001: BD Assistant Responding to HR Leadership Channel (2026-12-01)
 
-**Status:** ROOT CAUSE CONFIRMED — Pending Remediation
+**Status:** CONTAINED (app removed, verified 2026-12-07). DEF-001 fix prepared. Confidentiality assessment OPEN.
 
 **Symptom:** FFTC assistant (BD team agents) responding to messages in HR leadership channel.
 
@@ -570,9 +584,13 @@ this.app.event('app_mention', async ({ event }) => {
 |------|--------|------|
 | Root cause identified | ✓ | 2026-12-01 |
 | Defect documented (DEF-001) | ✓ | 2026-12-01 |
-| Remove FFTC from HR channel | PENDING (owner) | — |
-| Containment verified (see below) | PENDING | — |
-| Unauthorized HR content processing assessment | **OPEN**: no conclusion until supported by evidence | — |
+| Remove FFTC from HR channel | ✓ owner-confirmed | 2026-12-07 |
+| Containment check 1: app not in channel | ✓ `#hr-leadership` (`C098Y803YVC`) members: 2 people + Notion bot, **no FFTC** | 2026-12-07 |
+| Containment check 2: BD logs | ✓ consistent, not conclusive: 0 lines reference `C098Y803YVC` (12-06 21:05Z → 12-07 22:04Z), but the BD service logs no channel IDs or message events at all | 2026-12-07 |
+| Containment check 3: BD records | ✓ 0 rows, **but not evidential**: BD persistence (`agent_thread_participation`, `agent_memory`, `agent_handoffs`) has written nothing since **2026-04-10** (confirmed same Supabase project as Railway) | 2026-12-07 |
+| DEF-001 fail-closed fix | PREPARED: branch `dev/def-001-app-mention-fail-closed` @ `7872865`, 8/8 tests; **not merged or deployed** | 2026-12-07 |
+| DEF-002: `message` handler lacks channel isolation (bot mentions, active-thread replies) | OPEN: found while preparing DEF-001, not fixed | 2026-12-07 |
+| Unauthorized HR content processing assessment | **OPEN**. Evidence so far: no HR-channel content persisted in BD tables (persistence inactive since April). Not established: what was processed or sent to the LLM provider around 2026-12-01 (BD logs retain only about 25 hours). | — |
 | Add SLACK_CHANNEL_ID to Railway | PENDING | — |
 | BD Supabase audit | PENDING | — |
 | Code fix authorized | PENDING | — |
@@ -590,6 +608,44 @@ DEF-001 and its fail-closed fix (above) are retained unchanged. Containment is v
 | 3 | No new BD records | Read-only query on the BD Supabase project: `SELECT agent, thread_ts, last_response_at FROM agent_thread_participation WHERE channel_id = '<HR_CHANNEL_ID>' ORDER BY last_response_at DESC;` | No `last_response_at` after the removal timestamp |
 
 **Unauthorized HR content processing assessment remains OPEN.** Nothing concludes yet whether HR content was processed or stored. Evidence needed: the full result set of check 3 across the whole period, matching `agent_memory`/`agent_handoffs` rows by `thread_ts`, and LLM call volume from BD logs over the exposure window. No deletion until authorized.
+
+---
+
+## Security Findings
+
+### SEC-001: Plaintext production HR `service_role` key in local scripts (2026-12-07)
+
+| Field | Value |
+|-------|-------|
+| Severity | High (production service_role credential, valid until 2036-10-22) |
+| Credential | HR Supabase `vzrlnshdxrupukzhfllf`, role `service_role`, fingerprint `sha256:45efb44a6d36` (the key itself is never recorded) |
+| Affected files | 7 untracked scripts: `check-v3-exists.ts`, `debug-v3-error.ts`, `final-verification-018.ts`, `test-live-retrieval.ts`, `test-retrieval-018.ts`, `test-v2-fallback.ts`, `verify-migration-018.ts` |
+| Remediation | ✓ Hardcoded credential and URL replaced with `HR_SUPABASE_SERVICE_KEY` / `HR_SUPABASE_URL` (fail closed if unset), 2026-12-07. Files stay untracked and uncommitted. |
+| Never committed | ✓ No commit, stash, or reflog entry on any branch contains it (`git grep` across `rev-list --all --reflog`) |
+| GitHub | ✓ Not present. 7 unreachable local blobs (one per script) hold the key; all 7 return 404 from the GitHub blob API (a known pushed blob returns 200 as a control). PR and issue text: 0 matches. |
+| Local git object store | ⚠ The 7 unreachable blobs remain in `.git`. They were not pruned because the repo also holds 145 unreachable commits (possible lost work). Rotation makes them harmless. |
+| Shell history | ✓ 0 matches (zsh, bash) |
+| Claude Code transcripts | ⚠ **6 local transcripts contain the key, including this session.** The key was displayed twice in this session's tool output (a full-file read on 2026-12-07 and a failed edit verification), so it was **sent to the model API as conversation content**. |
+| Railway / CI logs | Not applicable. The scripts were local-only and never ran in CI or Railway. |
+| Rotation | **PLAN PREPARED. Not rotated** (needs authorization). See the handover § SEC-001 rotation plan. |
+
+**Recommendation:** rotate. The key has existed outside its intended storage (local transcripts, model API context).
+
+## Issue Register
+
+| ID | Type | Status | Location |
+|----|------|--------|----------|
+| SEC-001 | Security | Scripts remediated; rotation pending authorization | § Security Findings |
+| INC-001 | Incident | Contained; confidentiality assessment OPEN | § Incidents |
+| DEF-001 | Defect (BD) | Fix prepared on branch, needs authorization | § Incidents |
+| DEF-002 | Defect (BD) | Open, not fixed | § Incidents |
+| GAP-01 | Retrieval defect | Fixed in code (`dev/c8x-107bt-a-qa3-version-preservation`), not deployed | Phase 7 |
+| RISK-01 | Residual risk | Mitigated (application); migration 022 prepared and locally verified | Phase 5 |
+| RISK-02 | Residual risk | Mitigated (application); DB staging RPC is future work | Phase 5 |
+| FIND-01 | Governance | `main` has no branch protection or rulesets | Handover |
+| FIND-02 | Governance | `hr-production` has no required reviewers | Phase 5 gates |
+| FIND-03 | Workflow | No root CA for `verify-full` TLS; PR #20 drafted | Phase 5 gates |
+| FIND-04 | BD defect | BD persistence inactive since 2026-04-10 | § Incidents |
 
 ---
 
@@ -733,6 +789,7 @@ Existing infrastructure supports parallel processing:
 
 | Date | Author | Change |
 |------|--------|--------|
+| 2026-12-07 | Claude Code | PR #19 merged (`acd1b64`, owner-authorized CI exception) with no Railway deployment; `hr-production` restricted to main; PR #20 TLS CA drafted; SEC-001 registered and scripts remediated; GAP-01 fixed; RISK-01/RISK-02 mitigated in application code, migration 022 prepared and locally verified; coverage pipeline built; INC-001 containment verified; DEF-001 fix prepared |
 | 2026-12-07 | Claude Code | Final migration preparation: workflow pinned to approved SHA (PR #19 `5de1f68`), Railway autodeploy claim corrected plus dashboard runbook, single migration-021 state query, 38-page manifest and acceptance tests, full coverage recorded as mandatory MVP scope, GAP-01 recorded, INC-001 containment verification defined |
 | 2026-12-01 | Claude Code | PR #19 merge evidence, DEF-001 documented, full knowledge coverage assessment |
 | 2026-12-01 | Claude Code | INC-001 root cause confirmed: missing channel filter in app_mention, FFTC in HR channel, missing SLACK_CHANNEL_ID |

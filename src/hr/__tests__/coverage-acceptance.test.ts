@@ -165,6 +165,6 @@ describe.each(GROUP_ORDER)('Retrieval acceptance — %s', (group) => {
 describe('Known retrieval gaps register', () => {
   it('lists exactly the gaps recorded in docs/HR-MVP-Coverage-Manifest.md', () => {
     const gaps = COVERAGE_MANIFEST.filter((p) => p.knownGap).map((p) => p.title);
-    expect(gaps).toEqual(['Travel Emergencies Guidelines']);
+    expect(gaps).toEqual([]); // GAP-01 fixed 2026-12-07
   });
 });

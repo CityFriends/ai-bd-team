@@ -333,70 +333,180 @@ export async function syncPageContent(
   if (!isNotionSyncEnabled()) return;
 
   const { text, blocks } = await fetchPageBlocks(connectionId, token, notionPageId);
-  const newHash = createHash('sha256').update(text, 'utf8').digest('hex');
+  await stagePageVersion(db, pageId, text, blocks);
+}
 
-  // Check if content actually changed
-  const { data: existing } = await db
+// ── Page Version Staging (RISK-02 mitigation) ─────────────
+
+/** Chunking parameters — shared by staging and dry-run planning. */
+const CHUNK_MAX_CHARS = 1500;
+const CHUNK_OVERLAP = 200;
+
+type ExtractedBlocks = Array<{ id: string; type: string; text: string; heading?: string }>;
+
+export interface PageVersionPlan {
+  hash: string;
+  chunks: Chunk[];
+  charCount: number;
+}
+
+/**
+ * Deterministically plan a page version: content hash and chunk list.
+ * Pure — used by staging and by dry-run review (no database access).
+ */
+export function planPageVersion(text: string, blocks: ExtractedBlocks): PageVersionPlan {
+  return {
+    hash: createHash('sha256').update(text, 'utf8').digest('hex'),
+    chunks: splitIntoChunks(text, blocks, CHUNK_MAX_CHARS, CHUNK_OVERLAP),
+    charCount: text.length,
+  };
+}
+
+export type StageStatus = 'unchanged' | 'staged' | 'repaired';
+
+export interface StageResult {
+  hash: string;
+  chunkCount: number;
+  status: StageStatus;
+}
+
+/** Raised when staging cannot guarantee a complete, consistent version. */
+export class StagingIntegrityError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StagingIntegrityError';
+  }
+}
+
+/**
+ * Stage a page version with completeness guarantees (RISK-02 mitigation).
+ *
+ * Previous behavior: per-chunk upserts with unchecked errors, after which the
+ * page content_hash was advanced unconditionally. A single failed insert left
+ * a permanently partial version (later re-syncs saw "chunks exist" and
+ * skipped), which could then be approved.
+ *
+ * Guarantees:
+ * 1. All chunks for a version are written in ONE bulk upsert (one INSERT
+ *    statement — all-or-nothing).
+ * 2. Every database error is checked; any failure throws before the page
+ *    content_hash is advanced.
+ * 3. Chunk count for the hash is verified equal to the plan before the page
+ *    content_hash is advanced.
+ * 4. A previously partial, UNAPPROVED version is deleted and rewritten
+ *    ("repaired"). A partial APPROVED version raises StagingIntegrityError.
+ *
+ * Concurrency: callers must hold the sync lease (hr_wiki_sync) so that only
+ * one worker stages pages at a time. Cross-page atomicity in the database
+ * requires migration 022 (prepared, not applied).
+ */
+export async function stagePageVersion(
+  db: SupabaseClient,
+  pageId: string,
+  text: string,
+  blocks: ExtractedBlocks
+): Promise<StageResult> {
+  const plan = planPageVersion(text, blocks);
+  const expected = plan.chunks.length;
+
+  const { data: page, error: pageErr } = await db
     .from('hr_knowledge_pages')
     .select('content_hash')
     .eq('id', pageId)
     .single();
+  if (pageErr) throw new StagingIntegrityError(`Page lookup failed: ${pageErr.message}`);
 
-  if (existing?.content_hash === newHash) return;
+  const existingCount = await countChunks(db, pageId, plan.hash);
 
-  // Check if chunks already exist for this content hash (re-sync idempotency)
-  const { count: existingChunksForHash } = await db
-    .from('hr_knowledge_chunks')
-    .select('id', { count: 'exact', head: true })
-    .eq('page_id', pageId)
-    .eq('page_content_hash', newHash);
+  if (page?.content_hash === plan.hash && existingCount === expected) {
+    return { hash: plan.hash, chunkCount: expected, status: 'unchanged' };
+  }
 
-  // Skip chunk creation if they already exist for this hash
-  if (!existingChunksForHash || existingChunksForHash === 0) {
-    // Chunk the content
-    const chunks = splitIntoChunks(text, blocks, 1500, 200);
+  let status: StageStatus = 'staged';
 
-    // VERSION PRESERVATION: Only delete chunks for hashes WITHOUT active approvals
-    // This preserves approved content while staging new revisions
-    await deleteUnapprovedChunks(db, pageId, newHash);
+  if (existingCount !== expected) {
+    if (existingCount > 0) {
+      // Partial or inconsistent version on record for this hash.
+      if (await hasActiveApproval(db, pageId, plan.hash)) {
+        throw new StagingIntegrityError(
+          `Approved version ${plan.hash.slice(0, 16)} has ${existingCount}/${expected} chunks; manual review required`
+        );
+      }
+      const { error: delErr } = await db
+        .from('hr_knowledge_chunks')
+        .delete()
+        .eq('page_id', pageId)
+        .eq('page_content_hash', plan.hash);
+      if (delErr)
+        throw new StagingIntegrityError(`Partial version cleanup failed: ${delErr.message}`);
+      status = 'repaired';
+    }
 
-    // Insert new chunks with the new content hash
-    // Uses page_content_hash to enable version coexistence
-    //
-    // UPSERT SAFETY (C8X-107BT-A-QA3):
-    // Upsert cannot modify existing approved chunks because:
-    // 1. Conflict key includes page_content_hash
-    // 2. Approved chunks have DIFFERENT page_content_hash than newHash
-    // 3. Different hash = no conflict = creates new row
-    // 4. Same hash = idempotent update (blocked by existingChunksForHash check above)
-    for (let i = 0; i < chunks.length; i++) {
-      await db.from('hr_knowledge_chunks').upsert(
-        {
-          page_id: pageId,
-          chunk_index: i,
-          page_content_hash: newHash,
-          content_text: chunks[i].text,
-          content_hash: createHash('sha256').update(chunks[i].text, 'utf8').digest('hex'),
-          notion_block_ids: chunks[i].blockIds,
-          heading_path: chunks[i].headingPath,
-          first_block_id: chunks[i].firstBlockId,
-        },
-        {
-          onConflict: 'page_id,chunk_index,page_content_hash',
-        }
+    // Remove other unapproved versions (atomic RPC from migration 021)
+    await deleteUnapprovedChunks(db, pageId, plan.hash);
+
+    const rows = plan.chunks.map((c, i) => ({
+      page_id: pageId,
+      chunk_index: i,
+      page_content_hash: plan.hash,
+      content_text: c.text,
+      content_hash: createHash('sha256').update(c.text, 'utf8').digest('hex'),
+      notion_block_ids: c.blockIds,
+      heading_path: c.headingPath,
+      first_block_id: c.firstBlockId,
+    }));
+
+    if (rows.length > 0) {
+      const { error: insErr } = await db
+        .from('hr_knowledge_chunks')
+        .upsert(rows, { onConflict: 'page_id,chunk_index,page_content_hash' });
+      if (insErr) throw new StagingIntegrityError(`Chunk insert failed: ${insErr.message}`);
+    }
+
+    const written = await countChunks(db, pageId, plan.hash);
+    if (written !== expected) {
+      throw new StagingIntegrityError(
+        `Chunk count mismatch after insert: ${written}/${expected} for ${plan.hash.slice(0, 16)}`
       );
     }
   }
 
-  // Update page metadata (always update even if chunks existed)
-  await db
+  const { error: updErr } = await db
     .from('hr_knowledge_pages')
     .update({
-      content_hash: newHash,
+      content_hash: plan.hash,
       last_synced_at: new Date().toISOString(),
       sync_status: 'synced',
     })
     .eq('id', pageId);
+  if (updErr) throw new StagingIntegrityError(`Page update failed: ${updErr.message}`);
+
+  return { hash: plan.hash, chunkCount: expected, status };
+}
+
+async function countChunks(db: SupabaseClient, pageId: string, hash: string): Promise<number> {
+  const { count, error } = await db
+    .from('hr_knowledge_chunks')
+    .select('id', { count: 'exact', head: true })
+    .eq('page_id', pageId)
+    .eq('page_content_hash', hash);
+  if (error) throw new StagingIntegrityError(`Chunk count failed: ${error.message}`);
+  return count ?? 0;
+}
+
+async function hasActiveApproval(
+  db: SupabaseClient,
+  pageId: string,
+  hash: string
+): Promise<boolean> {
+  const { count, error } = await db
+    .from('hr_page_approvals')
+    .select('id', { count: 'exact', head: true })
+    .eq('knowledge_page_id', pageId)
+    .eq('approved_content_hash', hash)
+    .is('revoked_at', null);
+  if (error) throw new StagingIntegrityError(`Approval lookup failed: ${error.message}`);
+  return (count ?? 0) > 0;
 }
 
 /**
@@ -513,7 +623,7 @@ function extractTitle(page: NotionPage): string {
   return titleProp?.title?.map((t) => t.plain_text).join('') || 'Untitled';
 }
 
-interface Chunk {
+export interface Chunk {
   text: string;
   blockIds: string[];
   headingPath: string[];

@@ -2,7 +2,7 @@
 
 **Workstream:** C8X-107BK (content remediation inventory); Batch A pages under C8X-107BL, Healthcare Benefits under C8X-107BM
 **Generated:** 2026-12-07
-**Status:** PREPARED — no extraction, synchronization, or approval executed
+**Status:** ACCEPTED FOR IMPLEMENTATION PLANNING (owner, 2026-12-07). Pipeline built and tested. **No extraction, synchronization, or approval executed.**
 **Scope:** MANDATORY MVP SCOPE (project owner, 2026-12-07). All 38 pages must reach `ACCEPTED` before employee rollout on 2026-12-15.
 
 Machine-readable source: [`src/hr/knowledge/coverage-manifest.ts`](../src/hr/knowledge/coverage-manifest.ts). The tables below are generated from it. If they disagree, the TypeScript file wins.
@@ -138,7 +138,7 @@ Page IDs: Batch A IDs come from `docs/BatchA-Manifest.md`. Other pages are match
 | Publication status (read-only SQL) | `scripts/coverage-publication-status.sql` | Owner, any time | Per page: page exists, current hash approved and effective, chunks stored at that hash, future approvals (RISK-01) |
 | Live retrieval (production) | `scripts/coverage-acceptance-live.ts` | Owner-authorized (`HR_ACCEPTANCE_LIVE_AUTHORIZED=C8X-107BK`) | Through the `hr_reader` role and `hr_retrieve_knowledge_v3`, each question's top citation is the expected page |
 
-**Current offline result (2026-12-07):** 52 tests pass: 37 of 38 pages route correctly, plus 1 known gap that the test asserts is still present. No production run has been done.
+**Current offline result (2026-12-07, after the GAP-01 fix):** 52/52 pass, and **all 38 pages route correctly**. No production run has been done.
 
 The live runner uses only the least-privilege `hr_reader` pool and makes no changes to content, approvals, or sync. `hr_retrieve_knowledge_v3` writes `hr_audit_events` rows when it returns personalized pages, which is by design. The 38 pages are expected to be `employee_safe`, so no audit rows are expected. The live runner must not run during sync or approval activity.
 
@@ -146,4 +146,22 @@ The live runner uses only the least-privilege `hr_reader` pool and makes no chan
 
 | ID | Page | Question | Result | Cause | Fix (needs authorization) |
 |----|------|----------|--------|-------|---------------------------|
-| GAP-01 | Travel Emergencies Guidelines | "What should I do in a travel emergency?" | Top citation is **Travel Policy** | No stemming: "emergency" does not match the title word "Emergencies" | Add an `emergency → emergencies` synonym or suffix-tolerant title matching in `src/hr/llm/keyword-extractor.ts`. The test fails automatically once it's fixed, which prompts removal of the gap. |
+| GAP-01 | Travel Emergencies Guidelines | "What should I do in a travel emergency?" | **FIXED in code 2026-12-07** (was: Travel Policy) | (1) `%emergency%` does not match "Emergencies"; (2) the generic "travel" synonym added "travel policy", which gave Travel Policy the top title bonus | 2-entry targeted change in `HR_SYNONYMS`: singular/plural bridge, and the "travel policy" expansion suppressed only for emergency questions. Regression: `gap-01-travel-emergency.test.ts` (11). Not deployed. |
+
+---
+
+## 5. Automated pipeline (C8X-107BK, prepared 2026-12-07)
+
+| Stage | Command | Writes | Gate |
+|-------|---------|--------|------|
+| Resolve | `npx tsx scripts/coverage-pipeline.ts resolve --group <G>` | None | — |
+| Extract (dry run) | `… extract --group <G>` | None (reads Notion, plans hash and chunks) | — |
+| Extract and index | `… extract --group <G> --execute` | Chunks and page hash, via `stagePageVersion` | `HR_COVERAGE_EXTRACT_AUTHORIZED=C8X-107BK:<G>`, `HR_COVERAGE_MIGRATION_021_STATE=APPLIED`; holds the `hr_wiki_sync` lease; one page at a time; stops on first failure |
+| Review | `… review --group <G> --out packet.json` | None | Produces a digest-protected manifest, sensitive-term flags, and future-approval counts |
+| Approve (batch) | `… approve --packet packet.json --mode batch --reviewer <admin> --digest <digest> --execute` | Approvals | `HR_COVERAGE_APPROVAL_AUTHORIZED=C8X-107BK:<G>`; RISK-01 preflight and tripwire; routine pages with no future approvals only |
+| Approve (individual) | `… --mode individual --page "<title>" …` | One approval | Same gates; required for sensitive, flagged, and future-approval pages |
+| Validate | `coverage-publication-status.sql`, then `coverage-acceptance-live.ts` | None | Live runner needs `HR_ACCEPTANCE_LIVE_AUTHORIZED=C8X-107BK` |
+
+Indexing: chunks written to `hr_knowledge_chunks` are indexed by the keyword search (migrations 017–018) on write. Approval publishes to the existing pilot retrieval path only. **It never grants employee access.**
+
+**Recommended order:** migration 021 `APPLIED` → migration 022 `APPLIED` (resolves RISK-01 in the database) → BATCH_A → BATCH_B → BATCH_C → INDIVIDUAL → SENSITIVE_REVIEW, with validation after each group.

@@ -225,8 +225,6 @@ export const COVERAGE_MANIFEST: readonly CoveragePage[] = [
     workstream: 'C8X-107BL',
     knowledgePageId: 'aa50616f-00ca-475f-bd92-5f321630b7f3',
     acceptanceQuestions: ['What should I do in a travel emergency?'],
-    knownGap:
-      'GAP-01: no stemming in keyword extraction; "emergency" does not match title "Emergencies", so "Travel Policy" ranks first.',
   },
   {
     title: 'Equal Opportunity Statement',

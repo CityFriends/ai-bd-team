@@ -239,7 +239,18 @@ const HR_SYNONYMS: Array<{ pattern: RegExp; terms: string[] }> = [
   { pattern: /\btermination\b/i, terms: ['termination', 'separation', 'firing', 'resignation'] },
   { pattern: /\bresign\b/i, terms: ['resignation', 'notice period', 'termination'] },
   { pattern: /\bexpense\b/i, terms: ['expense', 'reimbursement', 'expense report'] },
-  { pattern: /\btravel\b/i, terms: ['travel', 'travel policy', 'business travel', 'expense'] },
+  // GAP-01: travel emergency questions route to "Travel Emergencies Guidelines".
+  // Bridges singular/plural (ILIKE '%emergency%' does not match "Emergencies") and
+  // suppresses the generic 'travel policy' expansion, whose title authority would
+  // otherwise outrank the emergency guidelines page.
+  {
+    pattern: /\btravel\b[\s\S]*\bemergenc(y|ies)\b|\bemergenc(y|ies)\b[\s\S]*\btravel\b/i,
+    terms: ['travel emergencies', 'emergencies', 'emergency'],
+  },
+  {
+    pattern: /^(?![\s\S]*\bemergenc(y|ies)\b)[\s\S]*\btravel\b/i,
+    terms: ['travel', 'travel policy', 'business travel', 'expense'],
+  },
   { pattern: /\bholiday\b/i, terms: ['holiday', 'holidays', 'company holiday', 'day off'] },
 
   // Timekeeping
