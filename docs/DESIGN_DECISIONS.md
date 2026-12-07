@@ -470,4 +470,31 @@ Use Slack's Socket Mode (WebSocket connection) instead of traditional HTTP webho
 
 ---
 
-*Design decisions log last updated: February 2026*
+## 16. HR Production Migration Identity Pinning (2026-12-07)
+
+### Decision
+The HR production migration workflow checks out migration SQL from a **hardcoded, full approved commit SHA**, not `github.sha`. It verifies `HEAD` equals that SHA and checks the file's SHA256 before connecting to the database. Dispatch is allowed from `main` only.
+
+### Why
+- With `github.sha`, whoever dispatched the workflow chose the commit, and so chose the SQL.
+- `workflow_dispatch` runs the workflow file from the selected branch. Only `main` guarantees the reviewed definition.
+- The commit SHA and the file checksum are independent checks. Both must match.
+
+### Trade-off Accepted
+- Each new migration needs a workflow change that updates the approved SHA and checksum, and that change is reviewed.
+- The approved commit must stay reachable on GitHub.
+
+---
+
+## 17. HR MVP Full Knowledge Coverage (2026-12-07)
+
+### Decision
+All 38 remediation pages are mandatory MVP scope. Each page belongs to exactly one processing group (BATCH_A, BATCH_B, BATCH_C, INDIVIDUAL, SENSITIVE_REVIEW), defined in code (`src/hr/knowledge/coverage-manifest.ts`) and enforced by tests. Sensitive pages are always approved individually. A page is accepted only when its approved content is published and it passes retrieval acceptance.
+
+### Why
+- The earlier batch lists overlapped, risking double approval and miscounting.
+- A manifest in code lets CI check the partition, the totals, and the approval rules.
+
+---
+
+*Design decisions log last updated: December 2026*

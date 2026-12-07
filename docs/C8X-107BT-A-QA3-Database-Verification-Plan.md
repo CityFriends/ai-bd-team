@@ -1,8 +1,10 @@
 # C8X-107BT-A-QA3 Database Verification Execution Plan
 
-**Date:** 2026-11-29
-**Status:** PRODUCTION_BASELINE_VERIFIED — Pending Dry-Run Authorization
+**Date:** 2026-11-29 (updated 2026-12-07)
+**Status:** PRODUCTION_BASELINE_VERIFIED. Workflow pinned to the approved SHA; pending PR #19 merge authorization.
 **Milestone:** C8X-107BT-A-QA3 (AI Retrieval Version Integrity Fix)
+
+> **2026-12-07 update:** The migration checkout is now pinned to the full approved commit SHA, and dispatch from `main` is enforced (PR #19 commit `5de1f68`). The sections on input validation and feature-branch dispatch are superseded. See [Final Migration Preparation (2026-12-07)](#final-migration-preparation-2026-12-07).
 
 ---
 
@@ -63,22 +65,11 @@ Migration 021 production execution failed on 2026-11-28 via Supabase SQL Editor.
 
 ### Immutable Commit Execution
 
-**CONFIRMED.** Line 54 uses `ref: ${{ github.sha }}` which checks out the exact commit hash of the workflow dispatch, not `HEAD` or a branch reference. The migration file executed is the exact version at that commit.
+**SUPERSEDED 2026-12-07.** The workflow previously used `ref: ${{ github.sha }}`, which checks out whatever commit was dispatched. It now checks out the hardcoded approved commit `91ec6fca9166059b43d9e5b8563c1d9eee0f08e8`, checks that `git rev-parse HEAD` equals it, and then checks the SHA256. See [Final Migration Preparation](#final-migration-preparation-2026-12-07).
 
 ### Input Validation and Injection Prevention
 
-**CONFIRMED.** The workflow includes a "Validate inputs" step that:
-
-1. **migration_file:** Must match pattern `^src/hr/migrations/[0-9]{3}_[a-z_]+\.sql$`
-   - Rejects shell metacharacters: `$`, backticks, `\`, `|`, `;`, `&`, `<`, `>`, `(`, `)`, `{`, `}`, single/double quotes
-   - Restricts to `src/hr/migrations/` directory
-   - Requires `.sql` extension
-
-2. **expected_checksum:** Must match pattern `^[a-f0-9]{64}$` (exactly 64 lowercase hex characters)
-
-3. **migration_number:** Must match pattern `^[0-9]{3}$` (exactly 3 digits)
-
-User-supplied inputs cannot inject shell commands through these validated fields.
+**SUPERSEDED.** The free-text `migration_file`, `expected_checksum`, and `migration_number` inputs have been removed. The migration identity (commit SHA, file path, checksum, project ref) is hardcoded in the workflow `env`. The only inputs left are `dry_run` (boolean) and `confirm_migration_021`. The second is passed through an environment variable and compared to the literal `EXECUTE-021`; it is never put into a shell command.
 
 ### Production Credential Scoping
 
@@ -147,20 +138,9 @@ This ensures:
 
 HR data (approval counts, function signatures) appears in logs but contains no PII—only aggregated counts and schema metadata.
 
-### Workflow Dispatch from Feature Branch
+### Workflow Dispatch
 
-**CONFIRMED.** The workflow triggers on `workflow_dispatch`, which:
-
-- Can be executed from any branch where the workflow file exists
-- Does not require merging to main
-- The "Run workflow" UI in GitHub Actions allows branch selection
-
-To execute from `dev/c8x-107bt-a-qa3-version-preservation`:
-1. Go to Actions > HR Production Migration
-2. Click "Run workflow"
-3. Select branch: `dev/c8x-107bt-a-qa3-version-preservation`
-4. Fill in required inputs
-5. Click "Run workflow"
+**SUPERSEDED 2026-12-07.** The workflow must be dispatched from `main`. The first step fails if `GITHUB_REF != refs/heads/main`. This ensures the reviewed workflow definition is the one that runs. With `workflow_dispatch`, GitHub runs the workflow file from whichever branch is selected, so a feature-branch dispatch would run an unreviewed copy. The migration SQL always comes from the pinned approved commit, whichever branch is dispatched.
 
 ---
 
@@ -362,16 +342,7 @@ WHERE n.nspname = 'public'
 
 ### 5. Migration Tracking
 
-```sql
--- Check if migration tracking table exists
-SELECT
-  CASE WHEN EXISTS (
-    SELECT 1 FROM information_schema.tables
-    WHERE table_schema = 'public' AND table_name = 'hr_migration_history'
-  ) THEN 'Migration tracking table exists'
-  ELSE 'No migration tracking table (expected)'
-  END as tracking_status;
-```
+HR production has no migration history table, so the migration 021 state is worked out from the three function definitions it changes. Use the single read-only query in [`scripts/021-migration-state.sql`](../scripts/021-migration-state.sql), reproduced in [Final Migration Preparation § 3](#3-read-only-migration-tracking-query).
 
 ---
 
@@ -437,7 +408,12 @@ SELECT
 | Migration 021 authorized | ✓ | 2026-11-28 |
 | Production execution (SQL Editor) | ✗ FAILED | 2026-11-28 |
 | CI verification (revised workflow) | ✓ | 2026-11-29 |
-| Production environment setup | PENDING | — |
+| Production environment setup | ✓ | 2026-11-29 |
+| Production baseline verification | ✓ | 2026-12-01 |
+| Workflow pinned to approved SHA (PR #19 `5de1f68`) | ✓ | 2026-12-07 |
+| Railway autodeploy disabled (owner, before merge) | PENDING | — |
+| PR #19 merge authorization | PENDING | — |
+| `HR_PRODUCTION_DATABASE_URL` secret | PENDING | — |
 | Production dry-run authorization | PENDING | — |
 | Production migration authorization | PENDING | — |
 
@@ -475,17 +451,135 @@ postgresql://postgres.[project-ref]:[password]@aws-0-[region].pooler.supabase.co
 
 ### 4. Execute Dry Run
 
-1. Go to Actions > HR Production Migration
-2. Click "Run workflow"
-3. Select branch: `dev/c8x-107bt-a-qa3-version-preservation`
-4. Fill in:
-   - `migration_number`: `021`
-   - `migration_file`: `src/hr/migrations/021_ai_retrieval_version_integrity.sql`
-   - `expected_checksum`: `f59d6717c27470cd56716f778542e5f57de8317197119965fc65b1bae236f72c`
-   - `dry_run`: `true`
-5. Click "Run workflow"
-6. Approve when prompted
-7. Verify dry-run output matches expected format
+1. Run [`scripts/021-migration-state.sql`](../scripts/021-migration-state.sql) and confirm `migration_021_state = PRE_021`.
+2. Go to Actions > **HR Production Migration 021** > **Run workflow**.
+3. Use workflow from: **Branch: main** (any other branch fails the first step).
+4. Leave `dry_run` checked and `confirm_migration_021` empty.
+5. Click **Run workflow** and approve the `hr-production` environment when prompted.
+6. Confirm the log shows `✓ Approved commit checked out` with `91ec6fca9166059b43d9e5b8563c1d9eee0f08e8`, `✓ Checksum verified`, `✓ Project reference validated`, and `BUG PRESENT: Page-level approval check`.
+
+---
+
+## Final Migration Preparation (2026-12-07)
+
+### 1. Migration SQL pinned to the approved commit
+
+| Item | Value |
+|------|-------|
+| Approved commit (full SHA) | `91ec6fca9166059b43d9e5b8563c1d9eee0f08e8` |
+| Approved SHA256 (retained) | `f59d6717c27470cd56716f778542e5f57de8317197119965fc65b1bae236f72c` |
+| CI evidence for approved commit | Run [46291528233](https://github.com/CityFriends/ai-bd-team/actions/runs/46291528233) |
+| Workflow change | PR #19 commit [`5de1f68`](https://github.com/CityFriends/ai-bd-team/commit/5de1f686fb09138252982bbe252ef1fa1bd191c8) |
+| Reachability | The commit is on `origin/dev/c8x-107bt-a-qa3-version-preservation`. **Do not delete or force-push that branch** before migration 021 completes. A protected tag would make it permanent (needs authorization). |
+| Checksum verified at commit | ✓ The GitHub API copy of the file at `91ec6fc` hashes to `f59d6717…f72c` (2026-12-07) |
+
+Workflow controls added:
+
+```yaml
+env:
+  APPROVED_COMMIT_SHA: "91ec6fca9166059b43d9e5b8563c1d9eee0f08e8"
+steps:
+  - name: Validate dispatch ref           # fails unless refs/heads/main
+  - name: Checkout approved migration commit
+    uses: actions/checkout@v4
+    with:
+      ref: ${{ env.APPROVED_COMMIT_SHA }}  # not github.sha
+      persist-credentials: false
+  - name: Verify checked-out commit       # git rev-parse HEAD == APPROVED_COMMIT_SHA
+  - name: Verify migration checksum       # unchanged: SHA256 == EXPECTED_CHECKSUM
+```
+
+All three identity checks (dispatch ref, commit SHA, file checksum) run before any database connection.
+
+### 2. Railway: prevent an unintended deployment when PR #19 merges
+
+**Correction to the earlier evidence (HR-ROADMAP "PR #19 Merge Gate Evidence"):** the earlier statement "No automatic deployment trigger from workflow file merge" is **incorrect**. Railway's documentation says: *"Services linked to a GitHub repository automatically deploy when new commits are pushed to the connected branch."* A merge to `main` is such a push, whichever files it changes, unless Watch Paths exclude them.
+
+Observed state (Railway CLI, read-only, 2026-12-07), project `illustrious-grace`, environment `production`:
+
+| Service | Config | Active deployment | Source commit | Notes |
+|---------|--------|-------------------|---------------|-------|
+| `fftc-hr` | `railway-hr.json` | `bea1f741-78d0-4edf-ad11-d30a4271d716` (2026-11-28) | `f0818c4` = current `main` HEAD | Deployed even though CI failed on that commit, so **Wait for CI is not preventing deploys** |
+| `ai-bd-team` | `railway.json` | `9c137ded-e92f-4c4a-b3d4-2ef39d203b0d` | `a9148bd` (2026-10-26) | 54 commits behind `main` and did not deploy any of them, so autodeploy is probably disabled. **Unconfirmed.** If it is on, a merge would deploy a month of unreviewed BD changes. |
+
+**Owner steps (Railway dashboard), BEFORE merging PR #19:**
+
+1. Open the Railway dashboard → project **illustrious-grace** → environment **production**.
+2. Click the **`fftc-hr`** service tile → **Settings**.
+3. Find the GitHub source section showing repo `CityFriends/ai-bd-team` and trigger branch `main`. Screenshot it, noting the trigger branch, Watch Paths, and the Wait for CI flag.
+4. If automatic deploys are on, click **Disable** next to the trigger branch. Railway's docs: "Disable" stops it "deploying automatically on new commits".
+5. Repeat steps 2–4 for the **`ai-bd-team`** service. If it is already disabled, record that and change nothing.
+6. **Do not** change any service variables. A variable change rebuilds and redeploys the service.
+7. **Do not** rely on Wait for CI as the safeguard. CI on `main` currently fails, but the 2026-11-28 `fftc-hr` deployment went ahead anyway.
+
+**After merge (verification):**
+
+8. In each service's **Deployments** tab, confirm no new deployment for the merge commit. Click **Show Skipped** to see skipped entries.
+9. The active deployments must still be `bea1f741…` (`fftc-hr`) and `9c137ded…` (`ai-bd-team`). Read-only CLI check: `railway deployment list --service fftc-hr` and `railway deployment list --service ai-bd-team`.
+10. Leave automatic deploys **disabled** until Railway deployment is authorized (roadmap Phase 5 step 11). Re-enabling or using **Deploy Latest Commit** is itself a deployment and needs authorization. Right after any re-enable, check the Deployments tab in case Railway deploys the latest commit straight away.
+
+Railway's documentation doesn't spell out the exact menu path to the **Disable** control; it only says "Service Settings". If the dashboard labels differ, record what is actually shown in the handover.
+
+Optional, persistent (needs authorization): set **Watch Paths** on each service to `**` then `!/.github/**` then `!/docs/**`, one per line. Commits that change only workflows or docs would then skip deployment. Railway notes that negations only work after an earlier include rule.
+
+### 3. Read-only migration tracking query
+
+Run as a read-only role or in the Supabase SQL Editor. File: [`scripts/021-migration-state.sql`](../scripts/021-migration-state.sql).
+
+```sql
+BEGIN READ ONLY;
+
+WITH fn AS (
+  SELECT
+    bool_or(p.proname = 'hr_retrieve_knowledge_v3'
+            AND p.prosrc LIKE '%a.approved_content_hash = c.page_content_hash%') AS retrieve_chunk_level,
+    bool_or(p.proname = 'hr_retrieve_knowledge_v3'
+            AND p.prosrc LIKE '%a.approved_content_hash = p.content_hash%')      AS retrieve_page_level,
+    bool_or(p.proname = 'hr_delete_unapproved_chunks')                            AS delete_fn_exists,
+    bool_or(p.proname = 'hr_approve_knowledge_page'
+            AND p.prosrc LIKE '%pg_advisory_xact_lock%')                          AS approve_locked,
+    max(md5(p.prosrc)) FILTER (WHERE p.proname = 'hr_retrieve_knowledge_v3')     AS retrieve_md5,
+    max(md5(p.prosrc)) FILTER (WHERE p.proname = 'hr_approve_knowledge_page')    AS approve_md5
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public'
+    AND p.proname IN ('hr_retrieve_knowledge_v3', 'hr_delete_unapproved_chunks', 'hr_approve_knowledge_page')
+)
+SELECT
+  CASE
+    WHEN retrieve_chunk_level AND delete_fn_exists AND approve_locked                    THEN 'APPLIED'
+    WHEN retrieve_page_level AND NOT delete_fn_exists AND NOT coalesce(approve_locked, false) THEN 'PRE_021'
+    ELSE 'PARTIAL_OR_UNKNOWN'
+  END                                  AS migration_021_state,
+  coalesce(retrieve_chunk_level, false) AS retrieve_uses_chunk_hash,
+  coalesce(delete_fn_exists, false)     AS hr_delete_unapproved_chunks_exists,
+  coalesce(approve_locked, false)       AS approve_has_advisory_lock,
+  retrieve_md5,
+  approve_md5,
+  now()                                 AS checked_at
+FROM fn;
+
+COMMIT;
+```
+
+| When | Expected `migration_021_state` | Action if different |
+|------|-------------------------------|---------------------|
+| Before dry-run and before execution | `PRE_021` | Stop. Capture the output. Do not dispatch. |
+| After execution | `APPLIED` | Stop. Run `scripts/021-post-migration-verification.sql` and escalate. |
+
+Record `retrieve_md5` and `approve_md5` before and after execution as the function fingerprints.
+
+### 4. Final workflow validation result
+
+| Check | Result | Evidence |
+|-------|--------|----------|
+| actionlint (workflow syntax and expressions) | ✓ PASS, no findings | Local run, 2026-12-07 |
+| Approved commit exists on GitHub | ✓ | `gh api repos/CityFriends/ai-bd-team/commits/91ec6fca…` |
+| Migration checksum at approved commit | ✓ `f59d6717…f72c` | GitHub API contents at `91ec6fc`, SHA256 checked |
+| PR #19 CI run [47925385458](https://github.com/CityFriends/ai-bd-team/actions/runs/47925385458) | ✗ build, ✗ format-check | **Pre-existing.** Same counts as `main` run 46058917829: 54 lint errors, 3,874 problems, 164 files with format issues. No error refers to the workflow file. |
+| Production dry-run | NOT RUN | Needs PR #19 merge, the database secret, and authorization |
+
+**PR:** https://github.com/CityFriends/ai-bd-team/pull/19 (head `5de1f68`, OPEN, MERGEABLE)
 
 ---
 

@@ -90,6 +90,7 @@ A milestone must not be reported as closed until its acceptance criteria and doc
 |----|-------------|--------|----------|
 | INC-001 | BD Assistant responding to HR leadership channel | Pending containment | `docs/HR-ROADMAP.md` |
 | DEF-001 | Missing channel/bot filter in `app_mention` handler | Documented, pending fix | `src/live/agent.ts:357-384` |
+| GAP-01 | "travel emergency" routes to Travel Policy (no stemming in keyword extraction) | Recorded, asserted in tests, fix pending authorization | `docs/HR-MVP-Coverage-Manifest.md` |
 
 ## Source of Truth
 
@@ -101,6 +102,8 @@ A milestone must not be reported as closed until its acceptance criteria and doc
 | Design Decisions | `docs/DESIGN_DECISIONS.md` |
 | HR Version Architecture | `docs/HR-Version-Preservation-Architecture.md` |
 | Content Remediation | `docs/HR-Remediation-Inventory.md` |
+| MVP Coverage Manifest (38 pages) | `docs/HR-MVP-Coverage-Manifest.md` |
+| HR Handover | `docs/HR-HANDOVER.md` |
 
 ## Git Workflow
 

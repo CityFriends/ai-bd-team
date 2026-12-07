@@ -1,8 +1,10 @@
 # HR Knowledge System Roadmap
 
-**Last Updated:** 2026-11-29
-**Current Workstream:** C8X-107BT-A-QA3 (Version Integrity Fix)
-**Status:** PRODUCTION_BASELINE_VERIFIED — Pending Dry-Run Authorization
+**Last Updated:** 2026-12-07
+**Current Workstream:** C8X-107BT-A-QA3 (Version Integrity Fix), with C8X-107BK (full knowledge coverage) prepared in parallel
+**Status:** PRODUCTION_BASELINE_VERIFIED. Workflow pinned to the approved SHA; pending PR #19 merge authorization.
+**Launch target:** 2026-12-15. Full 38-page knowledge coverage is **mandatory MVP scope**.
+**Handover:** [`docs/HR-HANDOVER.md`](HR-HANDOVER.md)
 
 ---
 
@@ -211,6 +213,8 @@ Key tests verified:
 | Production environment setup | ✓ | 2026-11-29 |
 | Production baseline verification | ✓ | 2026-11-29 |
 | Workflow-only PR | ✓ PR #19 | 2026-12-01 |
+| Migration checkout pinned to approved SHA | ✓ PR #19 `5de1f68` | 2026-12-07 |
+| **Railway autodeploy disabled (owner)** | PENDING | — |
 | **Workflow-only PR merge** | PENDING | — |
 | **Production dry-run authorization** | PENDING | — |
 | Production migration authorization | PENDING | — |
@@ -221,10 +225,11 @@ Key tests verified:
 |-------|-------|
 | PR | https://github.com/CityFriends/ai-bd-team/pull/19 |
 | Branch | `workflow/hr-production-migration-021` |
+| Head | `5de1f68` (pin to approved SHA, 2026-12-07) |
 | Changed file | `.github/workflows/hr-production-migration.yml` |
-| Railway impact | None (workflow file, not application code) |
+| Railway impact | **A merge to `main` triggers autodeploy** unless it is disabled first. See the runbook in the verification plan, § Final Migration Preparation 2. |
 
-**CI Note:** PR CI failures are pre-existing lint/format issues on `main`, unrelated to workflow. Workflow YAML is valid.
+**CI Note:** PR CI failures are pre-existing lint/format issues on `main`, unrelated to the workflow. Run 47925385458 matches `main` run 46058917829 (54 errors, 164 files with format issues). actionlint passes.
 
 ### Verified Production Baseline (2026-12-01)
 
@@ -272,12 +277,14 @@ Key tests verified:
 2. ~~Production environment setup~~ ✓ COMPLETE (2026-11-29)
 3. ~~Production baseline verification~~ ✓ COMPLETE (90 total: 41 active, 1 future, 15 expired, 33 revoked)
 4. ~~Workflow-only PR created~~ ✓ PR #19 (2026-12-01)
-5. **Merge workflow-only PR #19** (requires authorization)
-6. Add `HR_PRODUCTION_DATABASE_URL` secret to `hr-production` environment
-7. **Authorize production dry-run** (dispatch from QA3 branch, `dry_run=true`)
+4a. ~~Pin migration checkout to approved commit SHA~~ ✓ `5de1f68` (2026-12-07)
+4b. **Owner: disable Railway autodeploy on `fftc-hr` and `ai-bd-team`** (verification plan § Final Migration Preparation 2)
+5. **Merge workflow-only PR #19** (requires authorization), then confirm no Railway deployment
+6. Add `HR_PRODUCTION_DATABASE_URL` secret to `hr-production` environment (requires authorization)
+7. **Authorize production dry-run** (dispatch from **main**, `dry_run=true`). Run `scripts/021-migration-state.sql` first and expect `PRE_021`.
 8. Review dry-run output and confirm production state
 9. Authorize production migration (`dry_run=false`, `confirm_migration_021=EXECUTE-021`)
-10. Post-migration verification
+10. Post-migration verification (`scripts/021-migration-state.sql` → `APPLIED`, then `scripts/021-post-migration-verification.sql`)
 11. Railway deployment authorization (with operational switches disabled)
 
 ---
@@ -307,21 +314,39 @@ Key tests verified:
 
 ## Phase 7: Knowledge Expansion
 
-**Status:** ○ NOT STARTED (blocked by Phase 5)
+**Status:** ◐ PREPARED. Manifest and acceptance tests are ready. Execution is blocked by Phase 5 and authorization.
+**Scope:** **Full knowledge coverage (all 38 pages) is MANDATORY MVP SCOPE** (project owner, 2026-12-07). Employee rollout must not proceed until every page is `ACCEPTED`.
 
-### Content Remediation Pipeline
+### Processing Manifest
 
-From `docs/HR-Remediation-Inventory.md`:
+Authoritative: [`docs/HR-MVP-Coverage-Manifest.md`](HR-MVP-Coverage-Manifest.md), generated from [`src/hr/knowledge/coverage-manifest.ts`](../src/hr/knowledge/coverage-manifest.ts). Each page belongs to exactly one group:
 
-| Batch | Scope | Pages | Characters | Status |
-|-------|-------|-------|------------|--------|
-| Phase 1 | Healthcare Benefits | 1 | 8,774 | Report prepared |
-| Batch A | Routine policies | 17 | 7,618 | Backlog |
-| Batch B | Operational policies | 11 | 29,033 | Backlog |
-| Batch C | Leave policies | 4 | 14,062 | Backlog |
-| Individual | Sensitive policies | 5 | 38,838 | Backlog |
+| Order | Group | Pages | Characters | Approval | Status |
+|-------|-------|-------|------------|----------|--------|
+| 1 | BATCH_A, routine (C8X-107BL) | 17 | 7,618 | 15 batch + 2 individual | Prepared |
+| 2 | BATCH_B, operational | 11 | 27,033 | batch with sampling | Prepared |
+| 3 | BATCH_C, leave | 2 | 2,615 | batch | Prepared |
+| 4 | INDIVIDUAL, high-impact (incl. Healthcare, C8X-107BM) | 5 | 55,793 | individual | Prepared |
+| 5 | SENSITIVE_REVIEW | 3 | 5,266 | individual | Prepared |
 
-**Total:** 38 pages, 98,325 characters remaining
+**Total:** 38 pages, 98,325 characters. Earlier figures here (Batch B 29,033; Batch C 4 pages/14,062; Individual 38,838) double-counted overlapping pages or had arithmetic errors. The reconciliation is in the manifest § 1.
+
+### Acceptance Tests
+
+| Layer | File | Result (2026-12-07) |
+|-------|------|---------------------|
+| Manifest integrity and offline retrieval routing (CI) | `src/hr/__tests__/coverage-acceptance.test.ts` | ✓ 52/52 (37 of 38 pages route correctly; 1 known gap asserted) |
+| Per-page publication status (read-only SQL) | `scripts/coverage-publication-status.sql` | Not run (owner) |
+| Live retrieval (production, gated) | `scripts/coverage-acceptance-live.ts` | Not run (needs authorization) |
+
+**GAP-01 (open):** "What should I do in a travel emergency?" returns **Travel Policy** instead of **Travel Emergencies Guidelines**. Keyword extraction does no stemming. The fix needs authorization (`src/hr/llm/keyword-extractor.ts`).
+
+### Execution Constraints
+
+- No production synchronization or approval until authorized.
+- No unrestricted concurrent production sync until RISK-01 and RISK-02 are resolved. Extract one page at a time.
+- Migration 021 must be `APPLIED` before any re-extraction.
+- RISK-01 gate: exclude pages with `future_approvals > 0` from batch approval.
 
 ### Dependencies
 
@@ -545,12 +570,26 @@ this.app.event('app_mention', async ({ event }) => {
 |------|--------|------|
 | Root cause identified | ✓ | 2026-12-01 |
 | Defect documented (DEF-001) | ✓ | 2026-12-01 |
-| Remove FFTC from HR channel | PENDING | — |
+| Remove FFTC from HR channel | PENDING (owner) | — |
+| Containment verified (see below) | PENDING | — |
+| Unauthorized HR content processing assessment | **OPEN**: no conclusion until supported by evidence | — |
 | Add SLACK_CHANNEL_ID to Railway | PENDING | — |
 | BD Supabase audit | PENDING | — |
 | Code fix authorized | PENDING | — |
 | Fix implemented | PENDING | — |
 | Regression tests pass | PENDING | — |
+
+**Containment Verification (after the owner removes FFTC from the HR leadership channel):**
+
+DEF-001 and its fail-closed fix (above) are retained unchanged. Containment is verified only when all three checks pass. Record the removal timestamp (UTC) first.
+
+| # | Check | How | Pass condition |
+|---|-------|-----|----------------|
+| 1 | App removed | Slack → HR leadership channel → channel name → **Integrations** → Apps | FFTC Assistant not listed |
+| 2 | No new BD processing | Railway `ai-bd-team` service logs after the removal timestamp (`railway logs --service ai-bd-team`, read-only), filtered for the HR channel ID | No events from the HR channel ID |
+| 3 | No new BD records | Read-only query on the BD Supabase project: `SELECT agent, thread_ts, last_response_at FROM agent_thread_participation WHERE channel_id = '<HR_CHANNEL_ID>' ORDER BY last_response_at DESC;` | No `last_response_at` after the removal timestamp |
+
+**Unauthorized HR content processing assessment remains OPEN.** Nothing concludes yet whether HR content was processed or stored. Evidence needed: the full result set of check 3 across the whole period, matching `agent_memory`/`agent_handoffs` rows by `thread_ts`, and LLM call volume from BD logs over the exposure window. No deletion until authorized.
 
 ---
 
@@ -558,14 +597,14 @@ this.app.event('app_mention', async ({ event }) => {
 
 ### Railway Deployment Trigger
 
-Railway deploys on push to main branch (standard configuration):
+**CORRECTED 2026-12-07.** The earlier statement "No automatic deployment trigger from workflow file merge" was **wrong**. Railway autodeploys a GitHub-linked service on every push to its connected branch, whatever files changed, unless Watch Paths exclude them. A PR #19 merge is a push to `main`.
 
-| File | Deployment Trigger |
-|------|-------------------|
-| `railway.json` | `startCommand: "npm run start:prod"` |
-| `railway-hr.json` | `startCommand: "node dist/hr/index.js"` |
+| Railway service | Config | Active commit | Risk on merge if autodeploy is on |
+|-----------------|--------|---------------|-----------------------------------|
+| `fftc-hr` | `railway-hr.json` | `f0818c4` (= `main` HEAD) | Rebuild and restart with identical app code: an unauthorized deployment |
+| `ai-bd-team` | `railway.json` | `a9148bd` (2026-10-26) | Would deploy 54 unreviewed BD commits. Autodeploy appears to be off (it skipped all 54) but this is **unconfirmed**. |
 
-PR #19 adds `.github/workflows/hr-production-migration.yml` only. No Railway config changes. No automatic deployment trigger from workflow file merge.
+`fftc-hr` deployed `f0818c4` even though CI failed on that commit, so Wait for CI is not a safeguard. **Owner action before merge:** the dashboard steps in [verification plan § Final Migration Preparation 2](C8X-107BT-A-QA3-Database-Verification-Plan.md#2-railway-prevent-an-unintended-deployment-when-pr-19-merges).
 
 ### PR CI Failure Comparison
 
@@ -578,27 +617,25 @@ PR #19 adds `.github/workflows/hr-production-migration.yml` only. No Railway con
 
 ### Immutable Migration Checkout
 
-Workflow uses exact commit checkout (`hr-production-migration.yml:75-79`):
+**UPDATED 2026-12-07.** The checkout is pinned to the full approved commit, not `github.sha`:
 
 ```yaml
-- name: Checkout code
-  uses: actions/checkout@v4
+env:
+  APPROVED_COMMIT_SHA: "91ec6fca9166059b43d9e5b8563c1d9eee0f08e8"
+  EXPECTED_CHECKSUM: "f59d6717c27470cd56716f778542e5f57de8317197119965fc65b1bae236f72c"
+...
+- uses: actions/checkout@v4
   with:
-    ref: ${{ github.sha }}  # Immutable - dispatched commit
+    ref: ${{ env.APPROVED_COMMIT_SHA }}
+    persist-credentials: false
+- name: Verify checked-out commit   # HEAD must equal APPROVED_COMMIT_SHA
 ```
+
+Dispatch from `main` is enforced. The commit `91ec6fc` must stay reachable: do not delete or force-push `dev/c8x-107bt-a-qa3-version-preservation` before migration 021 completes.
 
 ### Migration Tracking Verification
 
-Pre-migration and post-migration SQL scripts exist:
-- `scripts/021-pre-migration-verification.sql`
-- `scripts/021-post-migration-verification.sql`
-
-Post-migration verification checks:
-1. `hr_retrieve_knowledge_v3` uses `c.page_content_hash` (not `p.content_hash`)
-2. `hr_delete_unapproved_chunks` exists with advisory locking
-3. `hr_approve_knowledge_page` has advisory locking
-4. Permissions: `anon` and `authenticated` cannot EXECUTE
-5. Healthcare and PTO retrieval simulation
+There is no migration history table. A single read-only query, [`scripts/021-migration-state.sql`](../scripts/021-migration-state.sql), returns `migration_021_state` = `PRE_021` / `APPLIED` / `PARTIAL_OR_UNKNOWN` plus function fingerprints. The full SQL is in the verification plan § Final Migration Preparation 3.
 
 ---
 
@@ -618,8 +655,8 @@ Post-migration verification checks:
 | 4. Migration 021 execution | Dry-run approved | 5 min | 1 hr verify | Project Owner |
 | 5. Railway deployment | Migration verified | — | < 1 day | Project Owner |
 | 6. INC-001 containment | — | — | 1 hr | Project Owner |
-| 7. Content extraction (38 pages) | Migration deployed | 1-2 hrs | — | Automated |
-| 8. Batch A+B approval (28 pages) | Extraction complete | — | 2-4 hrs | HR Team |
+| 7. Content extraction (38 pages, sequential, one page at a time) | Migration 021 `APPLIED` + authorization | ~1.5 hrs (38 × ~2 min) | — | Automated |
+| 8. Batch A+B+C approval (26 batch pages, RISK-01 gate) | Extraction complete | — | 2-4 hrs | HR Team |
 | 9. Individual review (5 pages) | — | — | 4-8 hrs | HR Team |
 | 10. Sensitive pages (5 pages) | — | — | 2-4 hrs | HR Team |
 | 11. Branding customization | — | 2-4 hrs | 1 hr review | Development |
@@ -654,10 +691,10 @@ Post-migration verification checks:
 
 | Phase | Work Type | Effort | Parallelizable |
 |-------|-----------|--------|----------------|
-| Content extraction | Automated | 1-2 hrs total | Yes (38 parallel) |
+| Content extraction | Automated | ~1.5 hrs total | **No.** Sequential until RISK-01/RISK-02 are resolved |
 | Chunk generation | Automated | Included above | Yes |
 | Hash computation | Automated | Included above | Yes |
-| Batch A approval (14 routine) | Human approval | 1-2 hrs | Yes |
+| Batch A approval (15 routine + 2 flagged individually) | Human approval | 1-2 hrs | Yes |
 | Batch B approval (11 operational) | Human approval | 1-2 hrs | Yes |
 | Batch C approval (4 leave) | Human approval | 1 hr | Yes |
 | Individual review (5 sensitive) | Human review + approval | 4-8 hrs | Sequential |
@@ -674,9 +711,9 @@ Existing infrastructure supports parallel processing:
 | Chunk upsert | Idempotent, conflict-safe |
 
 **Parallel batch plan:**
-1. Run extraction for all 38 pages (automated, ~2 min each)
+1. Run extraction for all 38 pages one at a time (automated, ~2 min each; no concurrent sync, RISK-02)
 2. Stage extracted content with new hashes
-3. Approve Batch A (14 pages) in single call
+3. Approve Batch A (15 pages) in a single call after the RISK-01 gate (`future_approvals = 0`)
 4. Approve Batch B (11 pages) in single call
 5. Approve Batch C (4 pages) after Parental Leave review
 6. Individual review and approval (5 sensitive pages)
@@ -696,6 +733,7 @@ Existing infrastructure supports parallel processing:
 
 | Date | Author | Change |
 |------|--------|--------|
+| 2026-12-07 | Claude Code | Final migration preparation: workflow pinned to approved SHA (PR #19 `5de1f68`), Railway autodeploy claim corrected plus dashboard runbook, single migration-021 state query, 38-page manifest and acceptance tests, full coverage recorded as mandatory MVP scope, GAP-01 recorded, INC-001 containment verification defined |
 | 2026-12-01 | Claude Code | PR #19 merge evidence, DEF-001 documented, full knowledge coverage assessment |
 | 2026-12-01 | Claude Code | INC-001 root cause confirmed: missing channel filter in app_mention, FFTC in HR channel, missing SLACK_CHANNEL_ID |
 | 2026-12-01 | Claude Code | Add INC-001 investigation (BD/HR channel isolation), December 15 timeline analysis |
