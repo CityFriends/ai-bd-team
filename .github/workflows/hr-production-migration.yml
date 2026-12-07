@@ -7,18 +7,19 @@ name: HR Production Migration 021
 # - Migration: 021
 # - File: src/hr/migrations/021_ai_retrieval_version_integrity.sql
 # - SHA256: f59d6717c27470cd56716f778542e5f57de8317197119965fc65b1bae236f72c
-# - Tested commit: 91ec6fc (CI run 46291528233)
+# - Approved commit: 91ec6fca9166059b43d9e5b8563c1d9eee0f08e8 (CI run 46291528233)
 #
 # DISPATCH BEHAVIOR:
-# - This workflow must exist on main for the "Run workflow" button to appear
-# - When dispatched, select the branch containing the tested migration
-# - The workflow checks out that branch's commit (ref: github.sha)
-# - Migration file and checksum are verified from the dispatched branch
+# - Dispatch from main ONLY (enforced). main holds the reviewed copy of this workflow.
+# - Migration SQL is checked out from the APPROVED commit (full SHA, hardcoded),
+#   never from the dispatched ref. github.sha is recorded for audit only.
+# - Checked-out HEAD must equal the approved SHA and the file must match the
+#   approved SHA256, otherwise the run stops before any database connection.
 #
 # SAFETY CONTROLS:
 # - Protected production environment with required approval
 # - Environment-scoped database credentials (not in repository)
-# - Hardcoded migration identity (file path and checksum)
+# - Hardcoded migration identity (approved commit SHA, file path, checksum)
 # - Exact project reference validation (postgres.vzrlnshdxrupukzhfllf)
 # - TLS certificate and hostname verification (sslmode=verify-full)
 # - Read-only transaction for dry-run queries
@@ -42,6 +43,7 @@ on:
 # Hardcoded approved migration identity
 env:
   MIGRATION_NUMBER: "021"
+  APPROVED_COMMIT_SHA: "91ec6fca9166059b43d9e5b8563c1d9eee0f08e8"
   MIGRATION_FILE: "src/hr/migrations/021_ai_retrieval_version_integrity.sql"
   EXPECTED_CHECKSUM: "f59d6717c27470cd56716f778542e5f57de8317197119965fc65b1bae236f72c"
   EXPECTED_PROJECT_REF: "vzrlnshdxrupukzhfllf"
@@ -60,6 +62,14 @@ jobs:
       cancel-in-progress: false
 
     steps:
+      - name: Validate dispatch ref
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::This workflow must be dispatched from main. Got: $GITHUB_REF"
+            exit 1
+          fi
+          echo "✓ Dispatched from main"
+
       - name: Validate execution confirmation
         if: ${{ inputs.dry_run != true }}
         env:
@@ -72,11 +82,23 @@ jobs:
           fi
           echo "✓ Execution confirmation validated"
 
-      - name: Checkout code
+      - name: Checkout approved migration commit
         uses: actions/checkout@v4
         with:
-          # Use specific commit for immutability
-          ref: ${{ github.sha }}
+          # Pinned to the full approved commit SHA, not the dispatched ref
+          ref: ${{ env.APPROVED_COMMIT_SHA }}
+          persist-credentials: false
+
+      - name: Verify checked-out commit
+        run: |
+          ACTUAL_SHA=$(git rev-parse HEAD)
+          echo "Approved: $APPROVED_COMMIT_SHA"
+          echo "Actual:   $ACTUAL_SHA"
+          if [ "$ACTUAL_SHA" != "$APPROVED_COMMIT_SHA" ]; then
+            echo "::error::Checked-out commit does not match approved commit"
+            exit 1
+          fi
+          echo "✓ Approved commit checked out"
 
       - name: Install PostgreSQL client
         run: |
@@ -112,7 +134,8 @@ jobs:
           echo "Migration: $MIGRATION_NUMBER"
           echo "File: $MIGRATION_FILE"
           echo "Checksum: $EXPECTED_CHECKSUM"
-          echo "Commit: ${{ github.sha }}"
+          echo "Migration commit (approved): $APPROVED_COMMIT_SHA"
+          echo "Workflow commit (dispatch):  $GITHUB_SHA"
           echo "Dry Run: ${{ inputs.dry_run }}"
           echo "Triggered by: ${{ github.actor }}"
           echo "═══════════════════════════════════════════════════════════════"
