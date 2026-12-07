@@ -1,6 +1,7 @@
 // Live conversational agent base class
 
 import { App, LogLevel } from '@slack/bolt';
+import { shouldProcessMention } from './mention-guard.js';
 import { getAnthropic, MODEL_HAIKU } from '../integrations/claude.js';
 import { isDailyBudgetExceeded } from '../lib/cost-tracker.js';
 import {
@@ -357,6 +358,15 @@ export abstract class LiveAgent {
     this.app.event('app_mention', async ({ event }) => {
       const msg = event as any;
       const messageId = msg.ts;
+
+      // DEF-001: fail-closed channel and bot filtering (before dedupe)
+      const guard = shouldProcessMention(msg, this.channelId);
+      if (!guard.ok) {
+        console.log(
+          `${this.displayName}: Ignoring mention (${guard.reason}) channel=${msg.channel}`
+        );
+        return;
+      }
 
       // Dedupe: skip if we already processed this message
       if (this.processedMessages.has(messageId)) return;
