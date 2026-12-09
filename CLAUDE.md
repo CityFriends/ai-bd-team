@@ -93,7 +93,7 @@ A milestone must not be reported as closed until its acceptance criteria and doc
 | GAP-01 | "travel emergency" routed to Travel Policy | Fixed in release candidate (`6cf52b8`), not merged or deployed | `docs/HR-MVP-Coverage-Manifest.md` |
 | DEF-002 | `message` handler lacks channel isolation (bot mentions, active threads) | Fix prepared on `dev/def-002-message-channel-isolation` @ `8baef6c`; separate BD workstream, not authorized for merge/deploy | `src/live/agent.ts` |
 | DEF-003 | Slash commands, reaction listeners, button actions lack channel isolation | Open (recorded 2026-12-09); no change authorized | `src/live/slash-commands.ts`, `feedback-listener.ts`, `button-handlers.ts` |
-| SEC-001 | Production HR service_role key in plaintext in 7 local scripts; key also exposed in transcripts | Scripts remediated; rotation authorized; **verification FAILED 2026-12-09** (exposed key still deployed and accepted) | `docs/HR-HANDOVER.md` § 5 |
+| SEC-001 | Production HR service_role key in plaintext in 7 local scripts; key also exposed in transcripts | Remediated 2026-12-09: replacement `sb_secret` key live and verified, legacy keys disabled, 0 DB dependencies; closure pending owner reject-test output | `docs/HR-HANDOVER.md` § 5 |
 | RISK-01 / RISK-02 | Approval revokes future approvals / partial chunk staging | Mitigated in application code; migration 022 CI-verified (run 48385247865), not applied | `docs/HR-ROADMAP.md` § Release Candidate |
 | FIND-01 | `main` unprotected; `hr-production` admin bypass | Configured 2026-12-09 (ruleset `protect-main`, read-only token, required reviewer, no admin bypass) | `docs/HR-ROADMAP.md` § FIND-01 Configuration |
 

@@ -691,24 +691,23 @@ The workflow uses `sslmode=verify-full` but installs no root certificate, and li
 
 ---
 
-## Dry-Run Owner Steps (2026-12-09, final)
+## Dry-Run Owner Steps (consolidated 2026-12-09 22:40 UTC)
 
-These are blocked until SEC-001 is verified complete. Already done, and not repeated here: PR #20 merged, protection configured, gate test rejected.
+Already verified, not to be repeated:
+- PR #20 merged.
+- Protection configured; gate test rejected.
+- SEC-001 replacement live.
+- **PRE_021**: read-only, 22:38 UTC; `retrieve_md5 f17791fb…`, `approve_md5 78103280…`.
+- **Approvals baseline**: 90/41/1/15/33, digest `096a9b55…`, matches 2026-12-01.
 
-1. **Environment secret.** GitHub → CityFriends/ai-bd-team → Settings → Environments → `hr-production` → Environment secrets → **Add environment secret**.
-   - Name: `HR_PRODUCTION_DATABASE_URL`.
-   - Value: Supabase → project `vzrlnshdxrupukzhfllf` → Connect → **Session pooler** URI (`postgresql://postgres.vzrlnshdxrupukzhfllf:<password>@aws-0-<region>.pooler.supabase.com:5432/postgres`).
-   - Add it to the **environment**, not to repository secrets.
-   - The username must be exactly `postgres.vzrlnshdxrupukzhfllf`; the workflow rejects anything else.
-   - Claude verifies `environments/hr-production/secrets` lists only this name.
-2. **Migration state.** Supabase SQL editor → run `scripts/021-migration-state.sql` → `migration_021_state` must be **`PRE_021`**. Any other value: stop.
-3. **Baseline.** Run `scripts/021-production-baseline.sql` (read-only; counts and digests only). Save all 12 rows.
-   - Compare with 2026-12-01: total 90, active 41, future 1, expired 15, revoked 33.
-   - Explain any difference before dispatch. For example, a date passing can move a future approval to active, or an active one to expired.
-   - The same query re-run after 021 execution must match exactly.
-4. **Backup.** Supabase → Database → **Backups**. Record the timestamp of the most recent completed daily backup, which must be from the last 24 hours, and whether PITR is enabled. No backup in 24 hours: stop.
-5. **Switches.** Claude re-checks that `HR_NOTION_SYNC_ENABLED=false` and `HR_APPROVAL_ACTIONS_ENABLED=false` immediately before dispatch.
-6. **Dry run.** Actions → **HR Production Migration 021** → Run workflow → branch `main` → `dry_run` ✓ → leave the confirmation empty → Run. Open the run → **Review deployments**.
-   - Approve **only** if the run's commit is `f449ba2`, or `git diff f449ba2 <sha> -- .github/workflows/hr-production-migration.yml` is empty.
-   - Expect every step to pass, including the CA fingerprint, `verify-full` TLS and the read-only preflight. The run makes no database changes.
-7. Send Claude the run ID. Claude extracts the evidence and prepares the 021 execution authorization request.
+| # | Owner action | Expected result |
+|---|--------------|-----------------|
+| 0 | Run `npx tsx scripts/sec-001-key-check.ts --expect reject` with the exposed key (see handover § 5 step 6). Report the output lines. | `rejected (HTTP 401)`, `PASS`. Closes SEC-001. |
+| 1 | GitHub → Settings → Environments → **hr-production** → Environment secrets → **Add environment secret**. Name `HR_PRODUCTION_DATABASE_URL`. Value: Supabase project `vzrlnshdxrupukzhfllf` → **Connect** → **Session pooler** URI (port 5432), with the database password filled in. | The user part is exactly `postgres.vzrlnshdxrupukzhfllf`. It is an environment secret, not a repository secret. Claude verifies that the name exists without reading the value. |
+| 2 | Supabase SQL editor → run `scripts/021-production-baseline.sql` → send all 12 rows. | `approvals_*` and `approvals_digest` equal the values above. Claude records `approved_chunks_total`, `approved_versions_with_chunks` and `approved_chunks_digest` as the pre-021 chunk baseline. |
+| 3 | Supabase → Database → **Backups** → send the most recent completed backup timestamp and the PITR on/off status. | A backup from the last 24 hours. If there is none, stop. |
+| 4 | Actions → **HR Production Migration 021** → **Run workflow** → branch **main** → `dry_run` ✓ → confirmation empty → **Run workflow**. | The run is created and waits on `hr-production` |
+| 5 | Open the run → **Review deployments**. Approve **only** if the run's commit is **`f449ba2`**. | All steps pass: CA fingerprint, verify-full TLS, read-only preflight, `BUG PRESENT` status. No DB changes. |
+| 6 | Send Claude the run ID | Claude extracts the evidence and returns the 021 execution authorization request |
+
+Claude re-checks both switches immediately before step 4. Claude never approves or rejects deployment gates.

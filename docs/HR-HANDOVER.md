@@ -7,27 +7,21 @@
 
 ---
 
-## 1. State (2026-12-09 22:30 UTC)
+## 1. State (2026-12-09 22:40 UTC)
 
-| Item | Status | Evidence |
-|------|--------|----------|
-| SEC-001 | ✗ **Verification FAILED.** `fftc-hr` still runs the exposed legacy key (fp `45efb44a6d36`), and Supabase still **accepts** it (HTTP 200). No redeploy has happened. | Roadmap § SEC-001 Verification |
-| PR #20 / FIND-01 | ✓ Merged `f449ba2`. Protection is configured. The owner rejected gate-test run 48414233078. | Roadmap |
-| `HR_PRODUCTION_DATABASE_URL` | Not added | — |
-| Migration 021 | PRE_021, not executed | — |
-| Release candidate | `6cf52b8` + `b479829` (FIND-05) + `0a622ea` (extraction completeness). Not merged or deployed. | Roadmap § Release Candidate |
-| Switches | Both `false` (22:12 UTC) | Railway `fftc-hr` |
-| Railway | `fftc-hr` `bea1f741` (`f0818c4`), `/health` 200. `ai-bd-team` `9c137ded` (`a9148bd`). | — |
-| Coverage | Owner **source review** of the 12 individual pages in Notion is complete (2026-12-09). This is **not** formal approval. | Approval queue § 2 |
+| Item | Status |
+|------|--------|
+| SEC-001 | REMEDIATED. The replacement `sb_secret` key is live and accepted. `fftc-hr` is `90f9f811` (`f449ba2`, app code identical to `f0818c4`), healthy, with DB and Slack connected. Legacy keys are disabled; 0 dependencies. **Closure needs the owner's `--expect reject` output.** |
+| Migration 021 | **PRE_021** (read-only, `hr_shadow_reader`, verify-full TLS, 22:38 UTC) |
+| Approvals baseline | 90 total: 41 active, 1 future, 15 expired, 33 revoked. 41 pages with an active approval. Digest `096a9b558bba273ae80382cf49434376`. **Matches 2026-12-01 exactly.** |
+| Approved-chunk baseline | Pending. `hr_shadow_reader` has no SELECT on `hr_knowledge_chunks`, so the owner runs it in the SQL editor. |
+| Switches | Both `false` |
+| `hr-production` | Protected (required reviewer, no admin bypass, `main` only). 0 secrets. |
+| Release candidate | `6cf52b8` + `b479829` + `0a622ea`. Ready; not merged or deployed. |
 
-## 2. Next owner gates (in order)
+## 2. Next owner actions
 
-| # | Action | Who |
-|---|--------|-----|
-| 1 | **Finish SEC-001** with the § 5 completion steps. Send Claude the dependency SQL result rows (counts only). | Owner + Claude |
-| 2 | Dry-run preparation and dispatch (verification plan § Dry-Run Owner Steps) | Owner |
-| 3 | Authorize 021 execution, then 022, then the release merge and `fftc-hr` deploy | Owner |
-| 4 | Coverage extraction per group (fail-closed completeness), then approvals U01–U14 | Owner |
+See verification plan § Dry-Run Owner Steps (consolidated 2026-12-09 22:40).
 
 ## 3. Release candidate
 
@@ -109,7 +103,7 @@ The release is commit `6cf52b8`, `src/` tree `1f64908d`. It contains 021 (approv
 6. **Confirm revocation:** run `scripts/sec-001-key-check.ts --expect reject` with the old key (from the owner's local env), or confirm that the dashboard shows the legacy keys disabled. Then repeat the step 4 health check.
 7. **Clean up** (owner): replace the key in local env files. The old key in transcripts and the 7 unreachable git blobs becomes harmless once revoked. Purging the blobs stays optional (it would also delete 145 unreachable commits).
 
-**Completion steps (2026-12-09, after the failed verification):**
+**Completion steps (2026-12-09). Done at 22:28–22:38 UTC except the owner reject test in step 6:**
 
 1. Supabase → confirm the URL shows project **`vzrlnshdxrupukzhfllf`** → Project Settings → **API Keys** → **Secret keys**. Confirm a new secret key exists. If it doesn't, create one (`fftc-hr-2026-12`).
 2. Validate it locally. The key is never echoed:
@@ -132,7 +126,7 @@ The release is commit `6cf52b8`, `src/` tree `1f64908d`. It contains 021 (approv
 5. Only after step 4 passes: Supabase → API Keys → **Legacy API keys** → **Disable JWT-based API keys** → confirm.
 6. Confirm revocation:
    - **Owner (definitive):** using the exposed key from the Legacy tab or your old local env, run `npx tsx scripts/sec-001-key-check.ts --expect reject`. Expected: `rejected` … `PASS`.
-   - **Claude (credential-free):** a forged legacy-format key currently returns `401 "Invalid API key"` (baseline recorded 22:1x UTC). After the disable, the message must change to the legacy-disabled error.
+   - The credential-free probe proved **inconclusive**: the forged key returns the same 401 before and after the disable. The owner test is the definitive check.
    - **Claude:** `fftc-hr` `/health` returns 200 again, and the live key is still accepted.
 
 **Recovery:**
