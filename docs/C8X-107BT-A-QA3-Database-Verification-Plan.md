@@ -702,7 +702,7 @@ Already verified, not to be repeated:
 
 | # | Owner action | Expected result |
 |---|--------------|-----------------|
-| 0 | Run `npx tsx scripts/sec-001-key-check.ts --expect reject` with the exposed key (see handover § 5 step 6). Report the output lines. | `rejected (HTTP 401)`, `PASS`. Closes SEC-001. |
+| 0 | *(Parallel, non-blocking.)* Run `bash scripts/sec-001-legacy-status.sh` and report its two lines | `legacy_api_keys_enabled: false`, `PASS`. Closes SEC-001. |
 | 1 | GitHub → Settings → Environments → **hr-production** → Environment secrets → **Add environment secret**. Name `HR_PRODUCTION_DATABASE_URL`. Value: Supabase project `vzrlnshdxrupukzhfllf` → **Connect** → **Session pooler** URI (port 5432), with the database password filled in. | The user part is exactly `postgres.vzrlnshdxrupukzhfllf`. It is an environment secret, not a repository secret. Claude verifies that the name exists without reading the value. |
 | 2 | Supabase SQL editor → run `scripts/021-production-baseline.sql` → send all 12 rows. | `approvals_*` and `approvals_digest` equal the values above. Claude records `approved_chunks_total`, `approved_versions_with_chunks` and `approved_chunks_digest` as the pre-021 chunk baseline. |
 | 3 | Supabase → Database → **Backups** → send the most recent completed backup timestamp and the PITR on/off status. | A backup from the last 24 hours. If there is none, stop. |

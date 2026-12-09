@@ -11,9 +11,12 @@
  *
  * Supply the key without echoing it or saving it to shell history, e.g.:
  *   read -rs HR_SUPABASE_SERVICE_KEY && export HR_SUPABASE_SERVICE_KEY
+ * or copy the key in the dashboard and add --clipboard (macOS pbpaste; the
+ * key is never echoed, and whitespace/newlines from copying are trimmed).
  * Read-only: one HEAD count on hr_knowledge_pages. No writes.
  */
 import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import { createClient } from '@supabase/supabase-js';
 
 const EXPECTED_PROJECT_REF = 'vzrlnshdxrupukzhfllf';
@@ -27,8 +30,14 @@ const expectArg = process.argv[process.argv.indexOf('--expect') + 1];
 if (expectArg !== 'accept' && expectArg !== 'reject') fail('usage: --expect accept|reject');
 
 const url = process.env.HR_SUPABASE_URL ?? '';
-const key = process.env.HR_SUPABASE_SERVICE_KEY ?? '';
-if (!url || !key) fail('HR_SUPABASE_URL and HR_SUPABASE_SERVICE_KEY must be set');
+const fromClipboard = process.argv.includes('--clipboard');
+const key = (
+  fromClipboard
+    ? execFileSync('pbpaste', { encoding: 'utf8' })
+    : (process.env.HR_SUPABASE_SERVICE_KEY ?? '')
+).trim();
+if (!url) fail('HR_SUPABASE_URL must be set');
+if (!key) fail(fromClipboard ? 'clipboard is empty' : 'HR_SUPABASE_SERVICE_KEY is empty');
 if (new URL(url).hostname !== `${EXPECTED_PROJECT_REF}.supabase.co`) {
   fail(`HR_SUPABASE_URL is not the HR project (${EXPECTED_PROJECT_REF})`);
 }
@@ -40,7 +49,11 @@ const kind = key.startsWith('sb_secret_')
     : 'unknown';
 const fp = createHash('sha256').update(key).digest('hex').slice(0, 12);
 console.log(`key type: ${kind}  fingerprint: sha256:${fp}`);
-if (kind === 'unknown') fail('unrecognized key format');
+if (kind === 'unknown') {
+  fail(
+    `unrecognized key format (length ${key.length}; expected a key starting with eyJ or sb_secret_)`
+  );
+}
 
 const client = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
 const { count, error, status } = await client

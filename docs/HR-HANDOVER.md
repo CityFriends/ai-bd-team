@@ -11,7 +11,7 @@
 
 | Item | Status |
 |------|--------|
-| SEC-001 | REMEDIATED. The replacement `sb_secret` key is live and accepted. `fftc-hr` is `90f9f811` (`f449ba2`, app code identical to `f0818c4`), healthy, with DB and Slack connected. Legacy keys are disabled; 0 dependencies. **Closure needs the owner's `--expect reject` output.** |
+| SEC-001 | **REMEDIATED — FINAL REVOCATION VERIFICATION PENDING.** Replacement `sb_secret` key live and accepted; `fftc-hr` healthy (DB and Slack connected); legacy keys disabled (owner-attested); 0 dependencies. To close it, the owner runs `bash scripts/sec-001-legacy-status.sh` (preferred) or the `--clipboard` reject test (roadmap § SEC-001 Verification). **It does not block the 021 dry run.** |
 | Migration 021 | **PRE_021** (read-only, `hr_shadow_reader`, verify-full TLS, 22:38 UTC) |
 | Approvals baseline | 90 total: 41 active, 1 future, 15 expired, 33 revoked. 41 pages with an active approval. Digest `096a9b558bba273ae80382cf49434376`. **Matches 2026-12-01 exactly.** |
 | Approved-chunk baseline | Pending. `hr_shadow_reader` has no SELECT on `hr_knowledge_chunks`, so the owner runs it in the SQL editor. |

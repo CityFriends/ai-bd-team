@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-09
 **Current Workstream:** C8X-107BT-A-QA3 (Version Integrity Fix), with C8X-107BK (full knowledge coverage) prepared in parallel
-**Status:** SEC-001 REMEDIATED. The replacement key is deployed and verified, the legacy keys are disabled (owner), and dependency SQL found 0 dependencies (owner). Closure needs one owner reject-test output. Migration 021 is **PRE_021**, and the approvals baseline matches 2026-12-01 exactly (22:38 UTC). Next gate: the owner adds `HR_PRODUCTION_DATABASE_URL`, runs the chunk baseline, confirms the backup, and dispatches the dry run.
+**Status:** SEC-001 **REMEDIATED — FINAL REVOCATION VERIFICATION PENDING** (does not block the 021 dry run). Migration 021 is **PRE_021**; the approvals baseline matches 2026-12-01 exactly. Next gate: the owner adds `HR_PRODUCTION_DATABASE_URL`, runs the chunk baseline, confirms the backup, and dispatches the dry run.
 **Launch target:** 2026-12-15. Full 38-page knowledge coverage is **mandatory MVP scope**.
 **Handover:** [`docs/HR-HANDOVER.md`](HR-HANDOVER.md)
 
@@ -16,7 +16,7 @@ Consolidated evidence for the "Final Production Execution and Security Remediati
 |---|------|--------|----------|
 | 1 | PR #20 TLS CA | ✓ **MERGED** `f449ba2` (2026-12-09 21:51 UTC). No Railway deployment. | § PR #20 Merge Evidence |
 | 2 | Workflow protection (FIND-01/02) | ✓ **CONFIGURED + API-verified**. Gate-test run 48414233078 was rejected by the owner (2026-12-09). The DB secret is not yet introduced. | § FIND-01 Configuration |
-| 3 | SEC-001 rotation | ✓ **REMEDIATED.** The replacement is live and verified; legacy keys are disabled. Closure is pending the owner's `--expect reject` output. | § SEC-001 Verification |
+| 3 | SEC-001 rotation | **REMEDIATED — FINAL REVOCATION VERIFICATION PENDING.** The replacement is live and verified; legacy keys are disabled (owner-attested); 0 dependencies. It is independent of the 021 dry run. | § SEC-001 Verification |
 | 4 | Migration 021 dry run | Blocked on items 2 (owner rejection) and 3 | Switches `false` (re-verified 2026-12-09) |
 | 5 | Release candidate | Baseline `6cf52b8` + FIND-05 classification commit `b479829`. CI_VERIFIED; not merged or deployed. | § Release Candidate |
 | 6 | Coverage queue | ✓ 26 batch / 12 individual; 14 approval decisions. Owner **source review** of the 12 individual pages is done (not approval). Extraction is fail-closed on any omission (`0a622ea`). | [`HR-Owner-Approval-Queue.md`](HR-Owner-Approval-Queue.md) |
@@ -48,7 +48,17 @@ The owner reported both Supabase keys rotated and the dependency SQL executed. V
 | BD Team | ✓ `ai-bd-team` `9c137ded` unchanged and processing normally (collector run 22:00, scheduler ticks) |
 | Legacy keys disabled | ✓ Owner-confirmed in the dashboard |
 | Dependency SQL | ✓ Owner: 0 dependencies |
-| Exposed key rejected | **Pending owner output** from `sec-001-key-check.ts --expect reject`. Claude does not handle the exposed key. The credential-free probe is **inconclusive**: a forged legacy-format key returns `401 Invalid API key` both before and after the disable, so it cannot distinguish the two states. |
+| Exposed key rejected | **PENDING.** The owner's attempts failed on input (empty or unrecognized format), so no valid rejection test has completed. Claude does not handle the exposed key. The credential-free probe is **inconclusive**: a forged legacy-format key returns `401 Invalid API key` both before and after the disable, so it cannot distinguish the two states. |
+
+**Final revocation verification: alternatives (2026-12-09)**
+
+1. **Preferred, no exposed-key handling:** `bash scripts/sec-001-legacy-status.sh` (owner). It is a read-only Supabase Management API GET of `/v1/projects/vzrlnshdxrupukzhfllf/api-keys/legacy`. It authenticates with the owner's existing Supabase CLI login (keychain) and prints only `legacy_api_keys_enabled` plus PASS/FAIL. Claude's attempt to run this check was blocked by the session's permission policy (keychain credential access), so the owner runs it.
+2. **Definitive key test, no typing:** copy the legacy `service_role` key in the dashboard, then run `HR_SUPABASE_URL=https://vzrlnshdxrupukzhfllf.supabase.co npx tsx scripts/sec-001-key-check.ts --expect reject --clipboard`. The key is read from the clipboard and trimmed, never echoed. Format errors now report the length only. Clear the clipboard afterwards.
+3. The credential-free gateway probe is **not** usable: it returns the same 401 before and after the disable.
+
+**Independence from the 021 dry run:** independent. The dry run authenticates with the Postgres connection string in `HR_PRODUCTION_DATABASE_URL`, not with any Supabase API key. Disabling or re-enabling legacy API keys has no effect on it, and the verification touches nothing the dry run uses. The outstanding check runs in parallel and does not gate migration 021.
+
+**Prohibited:** re-enabling legacy keys, retrieving the exposed key from transcripts, or printing any credential.
 
 Earlier diagnosis, kept for the record. Likely cause: a new secret key was created, but the Railway variable was not changed or its staged change was not deployed, and the legacy keys were not disabled. The alternative is a change made in a different Supabase project. Owner steps to finish are in handover § 5, "Completion steps".
 
@@ -747,7 +757,7 @@ DEF-001 and its fail-closed fix (above) are retained unchanged. Containment is v
 
 | ID | Type | Status | Location |
 |----|------|--------|----------|
-| SEC-001 | Security | REMEDIATED 2026-12-09 (replacement verified, legacy disabled, 0 dependencies); CLOSED once the owner's reject-test output is recorded | § SEC-001 Verification |
+| SEC-001 | Security | REMEDIATED — FINAL REVOCATION VERIFICATION PENDING (replacement verified; legacy disabled, owner-attested; 0 dependencies). Non-blocking for 021. | § SEC-001 Verification |
 | INC-001 | Incident | Contained; confidentiality assessment OPEN | § Incidents |
 | DEF-001 | Defect (BD) | Fix prepared on branch, needs authorization | § Incidents |
 | DEF-002 | Defect (BD) | Fix prepared: `dev/def-002-message-channel-isolation` @ `8baef6c` (14 tests); not merged or deployed | § Incidents |
@@ -903,6 +913,7 @@ Existing infrastructure supports parallel processing:
 
 | Date | Author | Change |
 |------|--------|--------|
+| 2026-12-09 | Claude Code | SEC-001 recorded as REMEDIATED — FINAL REVOCATION VERIFICATION PENDING; Management-API legacy-status script and clipboard reject test added; confirmed independent of the 021 dry run |
 | 2026-12-09 | Claude Code | SEC-001 remediated (replacement key live on `90f9f811`/`f449ba2`, app code identical to `f0818c4`; legacy disabled; 0 dependencies). Production read-only checks: PRE_021; approvals baseline 90/41/1/15/33 matches 2026-12-01 (digest `096a9b55…`) |
 | 2026-12-09 | Claude Code | SEC-001 verification FAILED (exposed key still live and accepted); gate test rejected by owner; owner source review of the 12 individual pages recorded (not approval); extraction completeness made fail-closed (`0a622ea`); production baseline SQL added; dry-run owner steps finalized |
 | 2026-12-09 | Claude Code | PR #20 merged (`f449ba2`), no Railway deployment; FIND-01 protection configured and API-verified, gate test run 48414233078 waiting for review; FIND-05 resolved (26/12, `b479829`); SEC-001 rotation authorized, dependency SQL added; deep-extract module confirmed not required; DEF-003 recorded |
