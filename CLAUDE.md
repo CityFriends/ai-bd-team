@@ -60,7 +60,7 @@ A milestone must not be reported as closed until its acceptance criteria and doc
 | C8X-107BS | Keyword search with relevance tuning | DEPLOYED |
 | C8X-107BT | Conversational follow-ups | DEPLOYED |
 | C8X-107BT-A | DM pilot (private channel conversations) | DEPLOYED |
-| C8X-107BT-A-QA3 | Version integrity fix | CI_VERIFIED |
+| C8X-107BT-A-QA3 | Version integrity fix | CI_VERIFIED (workflow + TLS CA merged; migration 021 not applied) |
 | C8X-107BT-B | Channel questions and @mentions | NOT_STARTED |
 
 ## Operational Safety
@@ -89,11 +89,13 @@ A milestone must not be reported as closed until its acceptance criteria and doc
 | ID | Description | Status | Location |
 |----|-------------|--------|----------|
 | INC-001 | BD Assistant responding to HR leadership channel | Contained (verified 2026-12-07); confidentiality assessment open | `docs/HR-ROADMAP.md` |
-| DEF-001 | Missing channel/bot filter in `app_mention` handler | Fix prepared on `dev/def-001-app-mention-fail-closed`, pending authorization | `src/live/agent.ts:357-384` |
-| GAP-01 | "travel emergency" routed to Travel Policy | Fixed in code (dev branch), not deployed | `docs/HR-MVP-Coverage-Manifest.md` |
-| DEF-002 | `message` handler lacks channel isolation (bot mentions, active threads) | Open | `src/live/agent.ts` |
-| SEC-001 | Production HR service_role key in plaintext in 7 local scripts; key also exposed in transcripts | Scripts remediated; rotation pending authorization | `docs/HR-ROADMAP.md` § Security Findings |
-| RISK-01 / RISK-02 | Approval revokes future approvals / partial chunk staging | Mitigated in application code; migration 022 prepared, not applied | `docs/HR-ROADMAP.md` Phase 5 |
+| DEF-001 | Missing channel/bot filter in `app_mention` handler | Fix prepared on `dev/def-001-app-mention-fail-closed` @ `7872865`; separate BD workstream, not authorized for merge/deploy | `src/live/agent.ts:357-384` |
+| GAP-01 | "travel emergency" routed to Travel Policy | Fixed in release candidate (`6cf52b8`), not merged or deployed | `docs/HR-MVP-Coverage-Manifest.md` |
+| DEF-002 | `message` handler lacks channel isolation (bot mentions, active threads) | Fix prepared on `dev/def-002-message-channel-isolation` @ `8baef6c`; separate BD workstream, not authorized for merge/deploy | `src/live/agent.ts` |
+| DEF-003 | Slash commands, reaction listeners, button actions lack channel isolation | Open (recorded 2026-12-09); no change authorized | `src/live/slash-commands.ts`, `feedback-listener.ts`, `button-handlers.ts` |
+| SEC-001 | Production HR service_role key in plaintext in 7 local scripts; key also exposed in transcripts | Scripts remediated; rotation authorized 2026-12-09, owner dashboard steps pending | `docs/HR-HANDOVER.md` § 5 |
+| RISK-01 / RISK-02 | Approval revokes future approvals / partial chunk staging | Mitigated in application code; migration 022 CI-verified (run 48385247865), not applied | `docs/HR-ROADMAP.md` § Release Candidate |
+| FIND-01 | `main` unprotected; `hr-production` admin bypass | Configured 2026-12-09 (ruleset `protect-main`, read-only token, required reviewer, no admin bypass) | `docs/HR-ROADMAP.md` § FIND-01 Configuration |
 
 ## Source of Truth
 

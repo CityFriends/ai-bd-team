@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-09
 **Current Workstream:** C8X-107BT-A-QA3 (Version Integrity Fix), with C8X-107BK (full knowledge coverage) prepared in parallel
-**Status:** PR #20 verified and ready to merge (awaiting owner authorization). Migration 022 release candidate is CI_VERIFIED (`6cf52b8`, run 48385247865). Migration 021 is PRE_021 and not applied. Next gate: authorize the PR #20 merge, then FIND-01 protection plus `hr-production` reviewers, then the SEC-001 rotation, then the 021 dry run.
+**Status:** PR #20 MERGED (`f449ba2`), with no Railway deployment. FIND-01 protection is CONFIGURED and verified; the gate test run 48414233078 is awaiting owner rejection. SEC-001 rotation is AUTHORIZED, with owner dashboard steps pending. FIND-05 is resolved (26/12). Migration 021 is PRE_021. Next owner gate: reject the gate-test run, then rotate SEC-001 (handover § 5).
 **Launch target:** 2026-12-15. Full 38-page knowledge coverage is **mandatory MVP scope**.
 **Handover:** [`docs/HR-HANDOVER.md`](HR-HANDOVER.md)
 
@@ -14,13 +14,13 @@ Consolidated evidence for the "Final Production Execution and Security Remediati
 
 | # | Item | Status | Evidence |
 |---|------|--------|----------|
-| 1 | PR #20 TLS CA | **VERIFIED, awaiting merge authorization** | See § PR #20 Verification |
-| 2 | Workflow protection (FIND-01/02) | **PROPOSED**. Owner configures reviewers. DB secret **not** introduced. | [Handover § 6](HR-HANDOVER.md#6-find-01-minimum-repository-protection-proposal) |
-| 3 | SEC-001 rotation | **PROCEDURE FINAL**. Owner executes. | [Handover § 5](HR-HANDOVER.md#5-sec-001-coordinated-rotation-procedure) |
-| 4 | Migration 021 dry run | **BLOCKED** on items 1 and 2 (by instruction) | Switches re-verified `false` 2026-12-09 |
-| 5 | HR release candidate (021 + 022 + RISK-02 + approval guards + coverage + GAP-01) | **CI_VERIFIED** `6cf52b8` | See § Release Candidate |
-| 6 | 38-page coverage queue | **PREPARED**. Count discrepancy needs an owner decision. | [`HR-Owner-Approval-Queue.md`](HR-Owner-Approval-Queue.md) |
-| 7 | INC-001 / DEF-001 / DEF-002 | Containment maintained; assessment OPEN; DEF-002 fix prepared on a separate BD branch | § Incidents |
+| 1 | PR #20 TLS CA | ✓ **MERGED** `f449ba2` (2026-12-09 21:51 UTC). No Railway deployment. | § PR #20 Merge Evidence |
+| 2 | Workflow protection (FIND-01/02) | ✓ **CONFIGURED + API-verified**. The gate test is waiting for review; the owner must **reject** it. The DB secret is **not** introduced. | § FIND-01 Configuration |
+| 3 | SEC-001 rotation | **AUTHORIZED**. Step 0 SQL ready (`scripts/sec-001-dependency-check.sql`). Owner dashboard steps pending. | [Handover § 5](HR-HANDOVER.md#5-sec-001-coordinated-rotation-procedure) |
+| 4 | Migration 021 dry run | Blocked on items 2 (owner rejection) and 3 | Switches `false` (re-verified 2026-12-09) |
+| 5 | Release candidate | Baseline `6cf52b8` + FIND-05 classification commit `b479829`. CI_VERIFIED; not merged or deployed. | § Release Candidate |
+| 6 | Coverage queue | ✓ 26 batch / 12 individual; 14 approval decisions | [`HR-Owner-Approval-Queue.md`](HR-Owner-Approval-Queue.md) |
+| 7 | INC-001 / DEF-001 / DEF-002 / DEF-003 | Containment maintained; assessment OPEN. DEF-001 and DEF-002 are on separate BD branches. DEF-003 is recorded. | § Incidents, Issue Register |
 
 ### PR #20 Verification (2026-12-09)
 
@@ -33,7 +33,38 @@ Consolidated evidence for the "Final Production Execution and Security Remediati
 | CI | ✗ `format-check` (Prettier, 164 files) and `build (20.x)` (ESLint errors in BD files). These are **identical** to `main` run 47927869817. The diff touches no linted or formatted source. Same narrowly scoped exception as PR #19. |
 | Railway | Autodeploy owner-confirmed disabled on both services (2026-12-07). Pre-merge baseline: `fftc-hr` `bea1f741` (`f0818c4`), `ai-bd-team` `9c137ded` (`a9148bd`). The app code on `main` and on the PR #20 head is identical to the deployed `f0818c4`: the only diff is the workflow file. |
 
-Post-merge, still to do: confirm both Railway deployment IDs are unchanged at least 10 minutes after the merge.
+### PR #20 Merge Evidence (2026-12-09)
+
+| Check | Result |
+|-------|--------|
+| Authorization | Owner, 2026-12-09 (narrow CI exception) |
+| Merge | `f449ba2` at 21:51:44 UTC, `--match-head-commit 3e345ba` (the reviewed head). `main` tree equals the PR head tree. |
+| Approved workflow revision | `main` @ `f449ba28934f8c253d97e0e4877f66d7321c3940`, workflow blob `6df22da6f3a6add99597c442d95639c9ddea7c14` |
+| Migration identity | `91ec6fca…e0f08e8` / `f59d6717…f72c` unchanged |
+| `main` vs deployed app | `git diff f0818c4 f449ba2` touches only `.github/workflows/hr-production-migration.yml` |
+| Railway after merge | `fftc-hr` `bea1f741` (`f0818c4`) and `ai-bd-team` `9c137ded` (`a9148bd`) both unchanged. Checked at 21:51:31 (pre-merge), 21:52:58, 21:55:20, 21:57:19, 22:01:08 and **22:02:17 UTC (10.5 min after the merge)**: no new deployment on either service. |
+
+### FIND-01 Configuration (2026-12-09, owner-authorized)
+
+Pre-change settings were snapshotted for rollback before any change was made.
+
+| Control | Setting applied | API verification |
+|---------|-----------------|------------------|
+| Ruleset `protect-main` (id 29144228) on `refs/heads/main` | Restrict deletion; block force push; pull request required (0 approvals); **no bypass actors** | `rules/branches/main` returns `deletion`, `non_fast_forward`, `pull_request(approvals=0)`. `current_user_can_bypass: never`. |
+| Actions token | `default_workflow_permissions=read`; `can_approve_pull_request_reviews=false` | Confirmed. Dependencies checked first: no workflow writes or uses `GITHUB_TOKEN` (`checkout`, `setup-node` and `upload-artifact` only), and there are no webhooks or Dependabot config. |
+| `hr-production` | Required reviewer **CityFriends**; `can_admins_bypass=false`; branch policy `main` only | Rules `branch_policy` and `required_reviewers`; `can_admins_bypass:false`; policies `["main/branch"]`; **0 secrets** |
+| Gate test | `dry_run=true` dispatched from `main` (`f449ba2`), with no secret present | [Run 48414233078](https://github.com/CityFriends/ai-bd-team/actions/runs/48414233078): status `waiting` on `hr-production`, **0 steps executed**, reviewer CityFriends. **The owner must reject it.** |
+
+**How privileged workflow changes reach owner review.** The repository has one GitHub identity (CityFriends, the sole collaborator), so required PR approvals cannot add a second reviewer. A sole maintainer cannot approve their own PR. The trusted review therefore happens at execution:
+
+- No change reaches `main` except through a PR. Force pushes and deletions are blocked, with no bypass.
+- No run receives `HR_PRODUCTION_DATABASE_URL` unless the owner approves that run in `hr-production`. Admin bypass is off.
+- Before approving, the owner checks that the run's commit is the approved revision above, or that `git diff f449ba2 <run-sha> -- .github/workflows/hr-production-migration.yml` is empty.
+
+**Residual risk (owner action recommended):**
+- The CityFriends credential can approve the environment. Any session holding it, including Claude Code sessions using the owner's `gh` login (`current_user_can_approve: true` on the gate test), could technically approve.
+- Governance rule recorded: **Claude never approves or rejects `hr-production` deployments.**
+- To enforce this technically, give agent sessions a fine-grained token with no *Administration*, *Environments*, *Deployments* or *Actions* write access, or add a second human reviewer and enable *Prevent self-review*.
 
 ### Release Candidate (2026-12-09)
 
@@ -50,6 +81,8 @@ Post-merge, still to do: confirm both Railway deployment IDs are unchanged at le
 | HR regression | ✓ 41 files, **1,309 passed**, 18 skipped (clean worktree of `6cf52b8`, untracked local files excluded). `tsc --noEmit` clean. ESLint on the 14 changed `src` files: 0 errors. |
 | Full suite | 3,011 passed, 5 failed. The 5 failures (provider-boundary ×2, rls-security ×2, maya pursuit-recommendation ×1) are **identical on `main`**. They are pre-existing and not HR. |
 | Not in release | Untracked local files `src/hr/notion-deep-extract.ts` and 5 untracked tests are excluded. They are unreviewed. |
+| FIND-05 classification | `b479829`: manifest data and acceptance test only (`src/` +14/−2). `src/` tree `6246d436`. HR regression in a clean worktree: 41 files, **1,310 passed**, 18 skipped. `tsc` clean. |
+| Untracked extraction module | **Not required.** `src/hr/notion-deep-extract.ts` (C8X-107BH) is imported only by untracked legacy scripts (`publish-batch-a.ts`, `publish-healthcare-benefits.ts`, `stage-future-pto-v2.ts`). The release pipeline uses the tracked `fetchPageBlocks`, which recurses through toggles, callouts and columns, paginates, and extracts tables as Markdown. The difference: the tracked fetcher stops at nesting depth 5 without an error. That is covered by the owner's character-count check on individual pages (queue § 2). |
 | Status | IMPLEMENTATION_COMPLETE + CI_VERIFIED. **Not merged, not applied, not deployed.** |
 
 **Ordering constraint:** do not merge the release to `main` before the SEC-001 rotation is complete. The rotation redeploys `fftc-hr`. As long as `main` app code equals the deployed `f0818c4`, that redeploy cannot ship unreviewed code, whichever commit Railway builds.
@@ -683,18 +716,19 @@ DEF-001 and its fail-closed fix (above) are retained unchanged. Containment is v
 
 | ID | Type | Status | Location |
 |----|------|--------|----------|
-| SEC-001 | Security | Scripts remediated; live key confirmed exposed (fp `45efb44a6d36`); coordinated rotation procedure final (handover § 5); owner executes | § Security Findings |
+| SEC-001 | Security | Rotation AUTHORIZED 2026-12-09; step 0 SQL ready; owner dashboard steps pending | Handover § 5 |
 | INC-001 | Incident | Contained; confidentiality assessment OPEN | § Incidents |
 | DEF-001 | Defect (BD) | Fix prepared on branch, needs authorization | § Incidents |
-| DEF-002 | Defect (BD) | Fix being prepared on separate BD branch `dev/def-002-message-channel-isolation`; not merged or deployed | § Incidents |
+| DEF-002 | Defect (BD) | Fix prepared: `dev/def-002-message-channel-isolation` @ `8baef6c` (14 tests); not merged or deployed | § Incidents |
+| DEF-003 | Defect (BD) | No channel isolation on slash commands (`src/live/slash-commands.ts`), reaction listeners (`feedback-listener.ts`) or button actions (`button-handlers.ts`). Open; no change authorized. | § Incidents |
 | GAP-01 | Retrieval defect | Fixed in code (`dev/c8x-107bt-a-qa3-version-preservation`), not deployed | Phase 7 |
 | RISK-01 | Residual risk | Mitigated (application); migration 022 prepared and locally verified | Phase 5 |
 | RISK-02 | Residual risk | Mitigated (application); DB staging RPC is future work | Phase 5 |
-| FIND-01 | Governance | Re-verified 2026-12-09: `main` has no branch protection and 0 rulesets. The repo is **public**. `hr-production` `can_admins_bypass=true`. Default `GITHUB_TOKEN` is write and can approve PRs. Unused repo-level `RAILWAY_TOKEN` secret. Minimum protection proposed. | Handover § 6 |
-| FIND-02 | Governance | `hr-production` has no required reviewers | Phase 5 gates |
-| FIND-03 | Workflow | No root CA for `verify-full` TLS; PR #20 verified 2026-12-09, awaiting merge authorization | § PR #20 Verification |
+| FIND-01 | Governance | ✓ Configured 2026-12-09: ruleset `protect-main`, read-only token, `hr-production` reviewer and no admin bypass. Residual risk: single identity (see § FIND-01 Configuration). | § FIND-01 Configuration |
+| FIND-02 | Governance | ✓ Required reviewer CityFriends; admin bypass off (2026-12-09) | § FIND-01 Configuration |
+| FIND-03 | Workflow | ✓ Resolved: PR #20 merged `f449ba2` | § PR #20 Merge Evidence |
 | FIND-04 | BD defect | BD persistence inactive since 2026-04-10 | § Incidents |
-| FIND-05 | Coverage | Manifest summary says 26 batch / 12 individual; per-page records (code and doc) say 28 / 10. No page reclassified; owner decision needed | `HR-Owner-Approval-Queue.md` § 0 |
+| FIND-05 | Coverage | ✓ Resolved: owner decided 26/12; Military Duty and Unpaid Leave are now individual (`b479829`) | Approval queue § 0 |
 
 ---
 
@@ -838,6 +872,7 @@ Existing infrastructure supports parallel processing:
 
 | Date | Author | Change |
 |------|--------|--------|
+| 2026-12-09 | Claude Code | PR #20 merged (`f449ba2`), no Railway deployment; FIND-01 protection configured and API-verified, gate test run 48414233078 waiting for review; FIND-05 resolved (26/12, `b479829`); SEC-001 rotation authorized, dependency SQL added; deep-extract module confirmed not required; DEF-003 recorded |
 | 2026-12-09 | Claude Code | PR #20 verified (cert = Supabase published root, fail-closed, identity unchanged, CI failures identical to main); FIND-01 re-verified and extended; SEC-001 coordinated rotation procedure finalized; migration 022 CI stage added (run 48385247865, 7/7); release candidate `6cf52b8`; owner approval queue prepared; FIND-05 (26/12 vs 28/10) recorded; DEF-002 BD branch prepared |
 | 2026-12-07 | Claude Code | PR #19 merged (`acd1b64`, owner-authorized CI exception) with no Railway deployment; `hr-production` restricted to main; PR #20 TLS CA drafted; SEC-001 registered and scripts remediated; GAP-01 fixed; RISK-01/RISK-02 mitigated in application code, migration 022 prepared and locally verified; coverage pipeline built; INC-001 containment verified; DEF-001 fix prepared |
 | 2026-12-07 | Claude Code | Final migration preparation: workflow pinned to approved SHA (PR #19 `5de1f68`), Railway autodeploy claim corrected plus dashboard runbook, single migration-021 state query, 38-page manifest and acceptance tests, full coverage recorded as mandatory MVP scope, GAP-01 recorded, INC-001 containment verification defined |

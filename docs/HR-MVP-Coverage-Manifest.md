@@ -9,7 +9,7 @@ Machine-readable source: [`src/hr/knowledge/coverage-manifest.ts`](../src/hr/kno
 
 ---
 
-**Owner approval queue (2026-12-09):** [`HR-Owner-Approval-Queue.md`](HR-Owner-Approval-Queue.md). **FIND-05:** the summary total (26 batch / 12 individual) does not match the per-page records (28 / 10). No page has been reclassified. Owner decision pending.
+**Owner approval queue:** [`HR-Owner-Approval-Queue.md`](HR-Owner-Approval-Queue.md). **FIND-05 resolved (owner, 2026-12-09):** 26 batch / 12 individual. Military Duty and Unpaid Leave moved to individual review (commit `b479829`).
 
 ## 1. Summary
 
@@ -17,10 +17,10 @@ Machine-readable source: [`src/hr/knowledge/coverage-manifest.ts`](../src/hr/kno
 |-------|-------|---------------|---------------|-------|
 | BATCH_A — routine Tier 3 (C8X-107BL) | 17 | 7,618 | 15 batch + 2 individual (flagged) | 1 |
 | BATCH_B — routine operational Tier 2 | 11 | 27,033 | batch with section sampling | 2 |
-| BATCH_C — leave policies not covered elsewhere | 2 | 2,615 | batch | 3 |
+| BATCH_C — leave policies not covered elsewhere | 2 | 2,615 | individual (FIND-05) | 3 |
 | INDIVIDUAL — high-impact | 5 | 55,793 | individual | 4 |
 | SENSITIVE_REVIEW — sensitive flag | 3 | 5,266 | individual | 5 |
-| **Total** | **38** | **98,325** | 26 batch, 12 individual (as recorded; per-page rows sum to 28 / 10, see FIND-05) | — |
+| **Total** | **38** | **98,325** | 26 batch, 12 individual | — |
 
 ### Reconciliation with earlier documents
 
@@ -106,8 +106,8 @@ A page is **ACCEPTED** only when steps 5 and 6 both pass.
 
 | # | Page | Tier | Missing | Sensitivity | Approval | Workstream | Page ID | Acceptance question | Notes |
 |---|------|------|---------|-------------|----------|------------|---------|---------------------|-------|
-| 29 | Military Duty | 2 | 1,400 | routine | batch | C8X-107BK | resolve by title | What is the military duty leave policy? | — |
-| 30 | Unpaid Leave | 2 | 1,215 | routine | batch | C8X-107BK | resolve by title | Can I take unpaid leave? | — |
+| 29 | Military Duty | 2 | 1,400 | routine | individual | C8X-107BK | resolve by title | What is the military duty leave policy? | Reclassified to individual review (FIND-05, owner 2026-12-09). |
+| 30 | Unpaid Leave | 2 | 1,215 | routine | individual | C8X-107BK | resolve by title | Can I take unpaid leave? | Reclassified to individual review (FIND-05, owner 2026-12-09). |
 
 ### INDIVIDUAL — 5 pages, 55,793 chars
 

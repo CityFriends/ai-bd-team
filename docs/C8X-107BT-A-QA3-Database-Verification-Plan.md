@@ -680,11 +680,11 @@ The workflow uses `sslmode=verify-full` but installs no root certificate, and li
 
 ### 021 dry-run preconditions (all must be true before dispatch)
 
-1. PR #20 is merged and Railway shows no deployment on either service.
-2. FIND-01/02 protection is verified through the API, and a gate-test dispatch waited for review and was rejected (handover § 6).
+1. ✓ PR #20 merged as `f449ba2` (2026-12-09); no Railway deployment on either service.
+2. ✓ FIND-01/02 protection is configured and API-verified. Gate-test run 48414233078 is `waiting`; **the owner must reject it.** Additional precondition: SEC-001 rotation is complete.
 3. Only then: the `HR_PRODUCTION_DATABASE_URL` environment secret is added.
 4. `scripts/021-migration-state.sql` returns `PRE_021`.
 5. `HR_NOTION_SYNC_ENABLED=false` and `HR_APPROVAL_ACTIONS_ENABLED=false`.
 6. Approval and approved-chunk baseline refreshed: the counts per state (active, future, expired, revoked) and approved chunks per page, compared with the 2026-12-01 baseline (90 total: 41 active, 1 future, 15 expired, 33 revoked).
 7. Backup: the owner confirms in Supabase → Database → Backups that a daily backup from the last 24 hours exists, or that PITR is enabled, and records its timestamp.
-8. The owner authorizes and dispatches `dry_run=true` from `main`, after confirming that the run's commit equals the approved post-PR-#20 SHA.
+8. The owner authorizes and dispatches `dry_run=true` from `main`, and approves the run only if its commit is `f449ba2` (workflow blob `6df22da`) or the workflow file is unchanged since `f449ba2`.
