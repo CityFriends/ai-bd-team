@@ -22,7 +22,7 @@ import { createBatchManifest } from '../notion/batch-manifest.js';
 import type { BatchManifest } from '../notion/publication-types.js';
 import { acquireSyncLease, releaseSyncLease, renewSyncLease } from '../notion/sync-lease.js';
 import { planPageVersion, stagePageVersion, type StageResult } from '../notion/sync-engine.js';
-import { fetchPageBlocks } from '../notion/api-client.js';
+import { fetchPageBlocks, type ExtractionCompleteness } from '../notion/api-client.js';
 import { COVERAGE_MANIFEST, type CoveragePage, type ProcessingGroup } from './coverage-manifest.js';
 import type { ReviewedPage } from './coverage-approval.js';
 
@@ -97,6 +97,39 @@ export interface ExtractionReportRow {
   changed: boolean;
   staged?: StageResult;
   error?: string;
+  /** Deepest nesting level visited in Notion (page root children = 0). */
+  maxDepthVisited?: number;
+  /** Content-bearing blocks without extractable text, by type. Reviewer must check these in Notion. */
+  nonTextBlocks?: Record<string, number>;
+}
+
+/**
+ * Coverage extraction follows nesting far deeper than routine sync (default 5).
+ * Anything not captured — a subtree beyond this depth, a failed table, a
+ * child database, or a fetcher that cannot report completeness — fails the
+ * page closed. Nothing is omitted silently.
+ */
+export const COVERAGE_MAX_DEPTH = 100;
+const FAIL_CLOSED_BLOCK_TYPES = ['child_database', 'unsupported'];
+
+export function assertExtractionComplete(completeness: ExtractionCompleteness | undefined): void {
+  if (!completeness) throw new Error('INCOMPLETE_EXTRACTION: fetcher did not report completeness');
+  if (completeness.truncatedBlockIds.length) {
+    throw new Error(
+      `INCOMPLETE_EXTRACTION: ${completeness.truncatedBlockIds.length} subtree(s) beyond depth ${COVERAGE_MAX_DEPTH}`
+    );
+  }
+  if (completeness.failedTableIds.length) {
+    throw new Error(
+      `INCOMPLETE_EXTRACTION: ${completeness.failedTableIds.length} table(s) could not be extracted`
+    );
+  }
+  const blocked = FAIL_CLOSED_BLOCK_TYPES.filter((t) => completeness.nonTextBlocks[t]);
+  if (blocked.length) {
+    throw new Error(
+      `INCOMPLETE_EXTRACTION: content not extractable as text: ${blocked.join(', ')}`
+    );
+  }
 }
 
 export type BlockFetcher = typeof fetchPageBlocks;
@@ -134,7 +167,15 @@ export async function extractGroup(
         changed: false,
       };
       try {
-        const { text, blocks } = await fetcher(p.connectionId, notionToken, p.notionPageId);
+        const { text, blocks, completeness } = await fetcher(
+          p.connectionId,
+          notionToken,
+          p.notionPageId,
+          COVERAGE_MAX_DEPTH
+        );
+        row.maxDepthVisited = completeness?.maxDepthVisited;
+        row.nonTextBlocks = completeness?.nonTextBlocks;
+        assertExtractionComplete(completeness);
         const plan = planPageVersion(text, blocks);
         Object.assign(row, {
           newHash: plan.hash,

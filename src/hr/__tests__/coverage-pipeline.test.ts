@@ -5,6 +5,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
+  COVERAGE_MAX_DEPTH,
   extractGroup,
   groupPages,
   planApprovalUnits,
@@ -69,9 +70,17 @@ function resolved(i: number): ResolvedPage {
   };
 }
 
-const fetcher = vi.fn(async (_c: string, _t: string, id: string) => ({
+const complete = () => ({
+  truncatedBlockIds: [] as string[],
+  failedTableIds: [] as string[],
+  nonTextBlocks: {} as Record<string, number>,
+  maxDepthVisited: 7,
+});
+
+const fetcher = vi.fn(async (_c: string, _t: string, id: string, _maxDepth?: number) => ({
   text: `content for ${id}`,
   blocks: [{ id: `${id}-b0`, type: 'paragraph', text: `content for ${id}` }],
+  completeness: complete(),
 }));
 
 describe('resolveGroup', () => {
@@ -161,6 +170,81 @@ describe('extractGroup', () => {
     });
     expect(report).toHaveLength(1);
     expect(report[0].error).toBe('Notion 502');
+  });
+});
+
+describe('extraction completeness (no silent omission)', () => {
+  const withCompleteness = (c: Partial<ReturnType<typeof complete>> | undefined) =>
+    vi.fn(async (_c: string, _t: string, id: string, _d?: number) => ({
+      text: `content for ${id}`,
+      blocks: [{ id: `${id}-b0`, type: 'paragraph', text: `content for ${id}` }],
+      completeness: c === undefined ? undefined : { ...complete(), ...c },
+    }));
+
+  it('requests deep nesting (beyond the 6-level sync default)', async () => {
+    const { db } = fakeDb();
+    const f = withCompleteness({});
+    await extractGroup(db, [resolved(0)], 'tok', { dryRun: true, fetcher: f });
+    expect(f.mock.calls[0][3]).toBe(COVERAGE_MAX_DEPTH);
+    expect(COVERAGE_MAX_DEPTH).toBeGreaterThan(5);
+  });
+
+  it('fails a page whose subtree was truncated', async () => {
+    const { db } = fakeDb();
+    const report = await extractGroup(db, [resolved(0)], 'tok', {
+      dryRun: true,
+      fetcher: withCompleteness({ truncatedBlockIds: ['deep-toggle'] }),
+    });
+    expect(report[0].error).toMatch(/INCOMPLETE_EXTRACTION: 1 subtree/);
+  });
+
+  it('fails a page with a table that could not be extracted', async () => {
+    const { db } = fakeDb();
+    const report = await extractGroup(db, [resolved(0)], 'tok', {
+      dryRun: true,
+      fetcher: withCompleteness({ failedTableIds: ['t1'] }),
+    });
+    expect(report[0].error).toMatch(/table/);
+  });
+
+  it('fails a page containing a child database', async () => {
+    const { db } = fakeDb();
+    const report = await extractGroup(db, [resolved(0)], 'tok', {
+      dryRun: true,
+      fetcher: withCompleteness({ nonTextBlocks: { child_database: 1 } }),
+    });
+    expect(report[0].error).toMatch(/child_database/);
+  });
+
+  it('fails when the fetcher cannot report completeness', async () => {
+    const { db } = fakeDb();
+    const report = await extractGroup(db, [resolved(0)], 'tok', {
+      dryRun: true,
+      fetcher: withCompleteness(undefined),
+    });
+    expect(report[0].error).toMatch(/did not report completeness/);
+  });
+
+  it('never stages an incomplete page', async () => {
+    const { db, writes } = fakeDb();
+    const report = await extractGroup(db, [resolved(0)], 'tok', {
+      dryRun: false,
+      fetcher: withCompleteness({ truncatedBlockIds: ['x'] }),
+    });
+    expect(report[0].error).toMatch(/INCOMPLETE_EXTRACTION/);
+    expect(report[0].staged).toBeUndefined();
+    expect(writes).toEqual([]);
+  });
+
+  it('reports images/files for reviewer attention without failing', async () => {
+    const { db } = fakeDb();
+    const report = await extractGroup(db, [resolved(0)], 'tok', {
+      dryRun: true,
+      fetcher: withCompleteness({ nonTextBlocks: { image: 2, file: 1 } }),
+    });
+    expect(report[0].error).toBeUndefined();
+    expect(report[0].nonTextBlocks).toEqual({ image: 2, file: 1 });
+    expect(report[0].maxDepthVisited).toBe(7);
   });
 });
 

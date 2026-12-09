@@ -133,10 +133,7 @@ export async function notionRequest(
  * Search all pages visible to the integration.
  * Complete cursor-safe pagination — never terminates early.
  */
-export async function searchAllPages(
-  connectionId: string,
-  token: string
-): Promise<NotionPage[]> {
+export async function searchAllPages(connectionId: string, token: string): Promise<NotionPage[]> {
   const pages: NotionPage[] = [];
   let cursor: string | null = null;
 
@@ -164,9 +161,7 @@ export async function getPage(
   token: string,
   pageId: string
 ): Promise<NotionPage | null> {
-  const { status, data } = await notionRequest(
-    connectionId, token, 'GET', `/pages/${pageId}`
-  );
+  const { status, data } = await notionRequest(connectionId, token, 'GET', `/pages/${pageId}`);
   if (status === 404 || status === 403) return null;
   return data as NotionPage;
 }
@@ -181,32 +176,83 @@ export async function getDatabase(
   databaseId: string
 ): Promise<{ id: string; title: string; parentPageId: string | null } | null> {
   const { status, data } = await notionRequest(
-    connectionId, token, 'GET', `/databases/${databaseId}`
+    connectionId,
+    token,
+    'GET',
+    `/databases/${databaseId}`
   );
   if (status === 404 || status === 403) return null;
-  const db = data as { id: string; title?: Array<{ plain_text: string }>; parent?: { type: string; page_id?: string; database_id?: string; workspace?: boolean } };
+  const db = data as {
+    id: string;
+    title?: Array<{ plain_text: string }>;
+    parent?: { type: string; page_id?: string; database_id?: string; workspace?: boolean };
+  };
   const title = db.title?.map((t) => t.plain_text).join('') || 'Untitled';
   const parentPageId = db.parent?.page_id || db.parent?.database_id || null;
   return { id: db.id, title, parentPageId };
 }
 
 /**
+ * Completeness report for a page extraction. Nothing is omitted silently:
+ * every skipped subtree, failed table, or block whose content is not text
+ * is listed here so callers can fail closed or show it to a reviewer.
+ */
+export interface ExtractionCompleteness {
+  /** Blocks whose children were NOT fetched because maxDepth was reached. */
+  truncatedBlockIds: string[];
+  /** Table blocks whose rows could not be extracted. */
+  failedTableIds: string[];
+  /** Content-bearing blocks without extractable text (images, files, embeds, databases...), by type. */
+  nonTextBlocks: Record<string, number>;
+  /** Deepest nesting level actually visited (page root children = 0). */
+  maxDepthVisited: number;
+}
+
+/** Structural blocks that carry no content of their own (children are fetched). */
+const STRUCTURAL_BLOCK_TYPES = new Set([
+  'divider',
+  'column_list',
+  'column',
+  'table_of_contents',
+  'breadcrumb',
+  'synced_block',
+]);
+
+/**
  * Recursively fetch all blocks from a page. Extracts plain text and block IDs.
+ * `completeness` reports anything not captured as text (see ExtractionCompleteness).
  */
 export async function fetchPageBlocks(
   connectionId: string,
   token: string,
   pageId: string,
   maxDepth = 5
-): Promise<{ text: string; blocks: Array<{ id: string; type: string; text: string; heading?: string }> }> {
+): Promise<{
+  text: string;
+  blocks: Array<{ id: string; type: string; text: string; heading?: string }>;
+  completeness?: ExtractionCompleteness;
+}> {
   const allBlocks: Array<{ id: string; type: string; text: string; heading?: string }> = [];
+  const completeness: ExtractionCompleteness = {
+    truncatedBlockIds: [],
+    failedTableIds: [],
+    nonTextBlocks: {},
+    maxDepthVisited: 0,
+  };
 
   async function fetchChildren(blockId: string, depth: number): Promise<void> {
-    if (depth > maxDepth) return;
+    completeness.maxDepthVisited = Math.max(completeness.maxDepthVisited, depth);
     let cursor: string | null = null;
     do {
-      const { data } = await notionRequest(connectionId, token, 'GET',
-        `/blocks/${blockId}/children${cursor ? `?start_cursor=${cursor}` : ''}`);
+      const { status, data } = await notionRequest(
+        connectionId,
+        token,
+        'GET',
+        `/blocks/${blockId}/children${cursor ? `?start_cursor=${cursor}` : ''}`
+      );
+      if (status !== 200) {
+        throw new Error(`Notion block children request failed (HTTP ${status}) for ${blockId}`);
+      }
       const result = data as NotionBlockChildren;
       for (const block of result.results) {
         // Handle table blocks specially — extract as Markdown table
@@ -215,8 +261,9 @@ export async function fetchPageBlocks(
           if (tableResult) {
             allBlocks.push({ id: block.id, type: 'table', text: tableResult.text });
           } else {
-            // Table extraction failed — record as empty for completeness tracking
+            // Table extraction failed — record as empty and report it
             allBlocks.push({ id: block.id, type: 'table', text: '' });
+            completeness.failedTableIds.push(block.id);
           }
           // Don't recurse into table children (already fetched by extractTableBlock)
           continue;
@@ -225,7 +272,14 @@ export async function fetchPageBlocks(
         const text = extractBlockText(block);
         const heading = isHeading(block) ? text : undefined;
         if (text) allBlocks.push({ id: block.id, type: block.type, text, heading });
-        if (block.has_children) await fetchChildren(block.id, depth + 1);
+        else if (!block.has_children && !STRUCTURAL_BLOCK_TYPES.has(block.type)) {
+          completeness.nonTextBlocks[block.type] =
+            (completeness.nonTextBlocks[block.type] ?? 0) + 1;
+        }
+        if (block.has_children) {
+          if (depth + 1 > maxDepth) completeness.truncatedBlockIds.push(block.id);
+          else await fetchChildren(block.id, depth + 1);
+        }
       }
       cursor = result.next_cursor;
     } while (cursor);
@@ -233,7 +287,7 @@ export async function fetchPageBlocks(
 
   await fetchChildren(pageId, 0);
   const fullText = allBlocks.map((b) => b.text).join('\n');
-  return { text: fullText, blocks: allBlocks };
+  return { text: fullText, blocks: allBlocks, completeness };
 }
 
 function extractBlockText(block: NotionBlock): string {
@@ -265,11 +319,13 @@ export async function extractTableBlock(
   token: string,
   tableBlock: NotionBlock
 ): Promise<{ text: string; rowCount: number } | null> {
-  const tableData = tableBlock.table as {
-    has_column_header?: boolean;
-    has_row_header?: boolean;
-    table_width?: number;
-  } | undefined;
+  const tableData = tableBlock.table as
+    | {
+        has_column_header?: boolean;
+        has_row_header?: boolean;
+        table_width?: number;
+      }
+    | undefined;
 
   if (!tableData) return null;
 
@@ -281,8 +337,12 @@ export async function extractTableBlock(
   let cursor: string | null = null;
 
   do {
-    const { data } = await notionRequest(connectionId, token, 'GET',
-      `/blocks/${tableBlock.id}/children${cursor ? `?start_cursor=${cursor}` : ''}`);
+    const { data } = await notionRequest(
+      connectionId,
+      token,
+      'GET',
+      `/blocks/${tableBlock.id}/children${cursor ? `?start_cursor=${cursor}` : ''}`
+    );
     const result = data as NotionBlockChildren;
 
     for (const row of result.results) {
@@ -291,9 +351,7 @@ export async function extractTableBlock(
       if (!rowData?.cells) continue;
 
       rows.push({
-        cells: rowData.cells.map((cell) =>
-          cell.map((t) => t.plain_text)
-        ),
+        cells: rowData.cells.map((cell) => cell.map((t) => t.plain_text)),
       });
     }
     cursor = result.next_cursor;

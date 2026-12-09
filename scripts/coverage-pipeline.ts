@@ -83,7 +83,9 @@ async function main(): Promise<void> {
     for (const r of report) {
       console.log(
         `${r.error ? 'FAIL ' : r.changed ? 'CHG  ' : 'SAME '} ${r.title}  chars=${r.charCount} chunks=${r.chunkCount} ` +
-          `${r.previousHash?.slice(0, 12)}→${r.newHash.slice(0, 12)}${r.staged ? ` staged=${r.staged.status}` : ''}${r.error ? ` error=${r.error}` : ''}`
+          `${r.previousHash?.slice(0, 12)}→${r.newHash.slice(0, 12)} depth=${r.maxDepthVisited ?? '?'}` +
+          `${r.nonTextBlocks && Object.keys(r.nonTextBlocks).length ? ` NON-TEXT(check in Notion)=${JSON.stringify(r.nonTextBlocks)}` : ''}` +
+          `${r.staged ? ` staged=${r.staged.status}` : ''}${r.error ? ` error=${r.error}` : ''}`
       );
     }
     process.exit(report.some((r) => r.error) ? 1 : 0);
