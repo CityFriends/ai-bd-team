@@ -1,100 +1,167 @@
 # HR Knowledge System — Project Handover
 
-**Updated:** 2026-12-07 (PR #19 merged)
+**Updated:** 2026-12-09 (PR #20 verified; release candidate CI_VERIFIED)
 **Launch target:** 2026-12-15 (employee rollout). Full 38-page knowledge coverage is mandatory MVP scope.
 **Working branch:** `dev/c8x-107bt-a-qa3-version-preservation`
-**Authoritative roadmap:** [`docs/HR-ROADMAP.md`](HR-ROADMAP.md)
+**Authoritative roadmap:** [`docs/HR-ROADMAP.md`](HR-ROADMAP.md) § Current Execution Status
 
 ---
 
-## 1. Milestone completed (2026-12-07)
+## 1. State (2026-12-09)
 
-| Item | Result | Evidence |
+| Item | Status | Evidence |
 |------|--------|----------|
-| PR #19 workflow-only merge | ✓ MERGED `acd1b64` | Diff byte-identical to reviewed head `5de1f68`; one-time CI exception (owner-authorized) |
-| No Railway deployment after merge | ✓ VERIFIED | `fftc-hr` still `bea1f741` (`f0818c4`); `ai-bd-team` still `9c137ded` (`a9148bd`); checked 14 min after merge |
-| `hr-production` restricted to `main` | ✓ | Custom deployment branch policy `main` |
-| Pinned migration identity | ✓ preserved | `91ec6fca9166059b43d9e5b8563c1d9eee0f08e8` / SHA256 `f59d6717…f72c` |
-| INC-001 containment | ✓ app removed and verified | Roadmap § INC-001 |
+| PR #20 (Supabase root CA) | VERIFIED; **awaiting owner merge authorization** | Roadmap § PR #20 Verification |
+| Release candidate `6cf52b8` | IMPLEMENTATION_COMPLETE + CI_VERIFIED (run 48385247865). Not merged, applied or deployed. | Roadmap § Release Candidate |
+| Migration 021 | PRE_021. Workflow merged, not executed. | — |
+| Migration 022 | CI-verified on top of 021, 7 of 7 stages. Not applied. | Run 48385247865 |
+| Operational switches | `HR_NOTION_SYNC_ENABLED=false`, `HR_APPROVAL_ACTIONS_ENABLED=false` (re-verified 2026-12-09) | Railway `fftc-hr` |
+| Railway | `fftc-hr` `bea1f741` (`f0818c4`), `ai-bd-team` `9c137ded` (`a9148bd`). Both unchanged since 2026-12-07. | `railway deployment list` |
+| Coverage | Queue prepared, 13 approval decisions. FIND-05 count discrepancy needs an owner decision. | [`HR-Owner-Approval-Queue.md`](HR-Owner-Approval-Queue.md) |
+| DEF-002 | Fix prepared: `dev/def-002-message-channel-isolation` @ `8baef6c` (on top of DEF-001 `7872865`). 14 new tests plus 8 DEF-001 tests pass. Not merged or deployed. | § 7 below |
 
-**Status definitions:** C8X-107BT-A-QA3 is CI_VERIFIED. The workflow is merged. Migration 021 is **NOT applied** (not DEPLOYED).
+## 2. Gate sequence (each step needs its own authorization)
 
-## 2. Next authorization gate
+| # | Action | Who | Blocks |
+|---|--------|-----|--------|
+| 1 | Authorize the PR #20 merge (CI exception: same pre-existing lint and Prettier failures as `main`). Claude marks it ready, merges it, and confirms that neither Railway service deploys. | Owner → Claude | 4 |
+| 2 | Configure `hr-production` required reviewers, turn off admin bypass, and set up the § 6 protection. Claude then verifies through the API and runs a gate test. | Owner, then Claude | 4 |
+| 3 | SEC-001 rotation (§ 5). Do it **before any HR app code reaches `main`.** | Owner (dashboards) + Claude (verification) | Coverage (G4) |
+| 4 | Add the `HR_PRODUCTION_DATABASE_URL` environment secret, **only after step 2 is verified**. Run `021-migration-state.sql` and expect PRE_021. Confirm a backup or PITR exists. Authorize and dispatch the dry run. | Owner | 021 execution |
+| 5 | Authorize 021 execution, then 022, then the release merge and `fftc-hr` deploy | Owner | Coverage |
+| 6 | Coverage per group, U01–U13 | Owner | Rollout |
 
-**Production dry run of migration 021 (read-only).** These come first, in order:
+## 3. Release candidate
 
-| # | Action | Owner | Reference |
-|---|--------|-------|-----------|
-| 1 | Add **required reviewers** to `hr-production`. It currently has **none**. | Owner | Verification plan § Owner instructions A |
-| 2 | Review and authorize merging **[PR #20](https://github.com/CityFriends/ai-bd-team/pull/20)** (Supabase root CA). Without it the dry run fails at TLS, safely. | Owner | Verification plan § Dry-run blocker |
-| 3 | Add the `HR_PRODUCTION_DATABASE_URL` **environment** secret | Owner | § Owner instructions B |
-| 4 | Run `scripts/021-migration-state.sql` and expect `PRE_021` | Owner | § Owner instructions C |
-| 5 | Authorize and dispatch the dry run from `main` | Owner | § Owner instructions D |
-
-Then: migration 021 execution (separate authorization), then migration 022 (separate authorization), then coverage extraction by group (separate authorization per group).
-
-## 3. Work prepared on the branch (not deployed)
-
-| Workstream | Deliverable | Tests |
-|------------|-------------|-------|
-| GAP-01 | 2-entry targeted synonym fix in `src/hr/llm/keyword-extractor.ts` | 11 regression tests; 38/38 pages route correctly |
-| RISK-02 | `stagePageVersion` in `src/hr/notion/sync-engine.ts`: single bulk upsert, all errors checked, count verified before the hash advances, repairs partial versions | 11 tests |
-| RISK-01 | `src/hr/knowledge/coverage-approval.ts` preflight and tripwire; migration 022 + rollback | 13 tests; 022 verified on local Postgres (4/4) |
-| C8X-107BK | Coverage pipeline: `scripts/coverage-pipeline.ts` (resolve, extract, review, approve) | 7 tests |
-| DEF-001 | Fail-closed `app_mention` guard, branch `dev/def-001-app-mention-fail-closed` @ `7872865` | 8 tests |
-| Workflow TLS | PR #20 (draft) | actionlint; step simulated |
-
-**DEF-001 deploy prerequisite:** set `SLACK_CHANNEL_ID` on `ai-bd-team` in the same change. Without it, the fail-closed guard ignores every @mention in every channel.
+The release is commit `6cf52b8`, `src/` tree `1f64908d`. It contains 021 (approved), 022 + rollback, RISK-02 `stagePageVersion`, the RISK-01 approval guard, the coverage pipeline and the GAP-01 fix. Evidence: the DB CI run, 1,309 passing HR tests, and the same 5 non-HR full-suite failures as `main`. The roadmap § Release Candidate has the full table.
 
 ## 4. Issue register
 
 | ID | Status | Next action |
 |----|--------|-------------|
-| SEC-001 | Scripts remediated; key exposure confirmed; **rotation pending authorization** | § 5 rotation plan |
-| INC-001 | Contained. Confidentiality assessment **OPEN** | Retrieve LLM provider usage logs for around 2026-12-01 (BD logs keep only about 25 hours) |
-| DEF-001 | Fix prepared | Authorize merge and deploy together with `SLACK_CHANNEL_ID` |
-| DEF-002 | Open: `message` handler has no channel isolation for bot mentions and active-thread replies | Scope the fix after DEF-001 |
-| GAP-01 | Fixed in code, not deployed | Deploys with the next authorized HR release |
-| RISK-01 | Mitigated (application); 022 prepared | Authorize 022 after 021 |
-| RISK-02 | Mitigated (application); DB staging RPC is future work | Keep sync off; extract only through the leased pipeline |
-| FIND-01 | `main` has no branch protection or rulesets | Owner decision |
-| FIND-02 | `hr-production` has no required reviewers | Owner action (gate item 1) |
-| FIND-03 | Workflow has no root CA for `verify-full` | PR #20 |
-| FIND-04 | BD persistence inactive since 2026-04-10 (BD defect, not HR) | Separate BD investigation |
+| SEC-001 | Live `fftc-hr` key = exposed key (fp `45efb44a6d36`, legacy JWT), confirmed 2026-12-09 | § 5 |
+| INC-001 | Contained. Confidentiality assessment **OPEN** | LLM provider usage logs for around 2026-12-01 |
+| DEF-001 / DEF-002 | Fixes prepared on BD branches. Separate BD security workstream. | § 7 |
+| GAP-01 / RISK-01 / RISK-02 | In release candidate | Gate 5 |
+| FIND-01 / FIND-02 | Unprotected `main`; no reviewers | § 6 |
+| FIND-03 | PR #20 | Gate 1 |
+| FIND-04 | BD persistence inactive since 2026-04-10 | Separate BD investigation |
+| FIND-05 | 26/12 vs 28/10 batch/individual count | Owner decision (queue § 0) |
 
-## 5. SEC-001 rotation plan (prepared, NOT executed)
+## 5. SEC-001 coordinated rotation procedure
 
-**Credential:** HR Supabase `vzrlnshdxrupukzhfllf`, legacy JWT `service_role` (issued 2026-10-22, expires 2036-10-22), fingerprint `sha256:45efb44a6d36`. **It is the live key in Railway `fftc-hr` → `HR_SUPABASE_SERVICE_KEY`.**
+**Credential:** HR Supabase `vzrlnshdxrupukzhfllf`, legacy JWT `service_role`, fp `sha256:45efb44a6d36`. Treat it as exposed.
 
-**Exposure:** 7 local scripts (now remediated); 7 unreachable local git blobs (never pushed); 6 local Claude Code transcripts; displayed twice in a 2026-12-07 session, so it was sent to the model API. Not in git history, GitHub, PRs, shell history, or CI.
+**Consumers (verified 2026-12-09):**
 
-**Consumers:**
+| Consumer | Uses key | Notes |
+|----------|----------|-------|
+| Railway `fftc-hr` `HR_SUPABASE_SERVICE_KEY` | **Yes** (fp matches the exposed key) | The only deployed consumer |
+| Railway `ai-bd-team` | No | No `HR_*` variables |
+| GitHub Actions | No | Repo secret `RAILWAY_TOKEN` only. `hr-production` has no secrets yet. |
+| `hr_reader` / shadow reader / migration workflow | No | Postgres role passwords, not API keys |
+| Local operator scripts | Yes, via env | Owner updates the local env afterwards |
+| Inside the database (pg_cron, webhooks, Vault) | **Unverified.** Read-only check in step 0 | |
 
-| Consumer | Uses this key | Impact of revocation |
-|----------|---------------|----------------------|
-| Railway `fftc-hr` (`HR_SUPABASE_SERVICE_KEY`) | **Yes** | HR app admin and DB operations fail until updated |
-| Railway `ai-bd-team` | No (has BD Supabase only) | None |
-| GitHub Actions secrets | No (`RAILWAY_TOKEN` only) | None |
-| Retrieval (`HR_READER_DATABASE_URL`, `hr_reader` role) | No (Postgres password) | None |
-| Local operator scripts | Yes, through env vars after remediation | Update local env |
-| HR anon key / Supabase Auth | Not used by HR code | — |
+**Compatibility of the replacement (`sb_secret_…` secret API key):**
+- `@supabase/supabase-js` 2.93.3 is installed (lockfile) and supports secret keys.
+- HR code passes the key only to `createClient(url, key)` (`src/hr/database/hr-client.ts:67`). It does no JWT parsing, has no `Authorization` header code and does not use Supabase Auth.
+- Secret keys map to the `service_role` Postgres role, so RLS and grants behave identically.
+- The only JWT-parsing code (`src/commissioning/denise-preflight-inference.ts`) reads the BD key, not the HR key.
 
-**Procedure.** It needs authorization and a maintenance window. `fftc-hr` must be redeployed to pick up the new key, which is itself a deployment needing authorization.
-1. Supabase → project `vzrlnshdxrupukzhfllf` → **Settings → API Keys** → create a new **secret key** (`sb_secret_…`). Don't rotate the JWT secret: that invalidates every legacy key at once with no overlap.
-2. In a staging check, confirm `@supabase/supabase-js` ^2.47 works with the `sb_secret_` key against the HR project. A local read-only call is enough.
-3. Railway `fftc-hr` → update `HR_SUPABASE_SERVICE_KEY` to the new key. That triggers a rebuild and redeploy, which needs authorization; autodeploy from git stays disabled.
-4. Verify: `fftc-hr` healthy (`/health`), one pilot DM question answered, and HR logs free of auth errors.
-5. Supabase → **API Keys** → **disable the legacy JWT-based API keys** (anon and service_role). The HR code uses neither anon nor Supabase Auth.
-6. Verify the old key is rejected with a single request that expects 401. Record the result, never the key.
-7. Optional cleanup after rotation: purge the 7 unreachable blobs (`git reflog expire --expire-unreachable=now --all && git gc --prune=now`). This also deletes 145 unreachable commits, so check them for lost work first.
+**Deployment constraint:** a Railway variable change redeploys `fftc-hr`. `main` app code equals the deployed `f0818c4`, so the redeploy cannot ship unreviewed HR changes whichever commit Railway builds. Keep it that way: no HR app merge before rotation.
 
-**Recovery:** if step 4 fails, set `HR_SUPABASE_SERVICE_KEY` back to the previous value (still valid until step 5), which triggers a redeploy, and investigate. After step 5, recovery means re-enabling the legacy keys in the same dashboard screen. Do not do this unless the outage outweighs the exposure.
+**Procedure.** Never paste the key into chat, a terminal argument, a file or a commit.
 
-## 6. Constraints (unchanged)
+0. **Pre-checks** (owner, read-only, in the SQL editor). These count matches without showing values:
+   ```sql
+   SELECT (SELECT count(*) FROM pg_extension WHERE extname='pg_cron') AS pg_cron,
+          (SELECT count(*) FROM pg_extension WHERE extname='pg_net')  AS pg_net;
+   -- if pg_cron = 1:
+   SELECT count(*) FROM cron.job WHERE command ILIKE '%eyJhbGci%' OR command ILIKE '%service_role%';
+   -- database webhooks:
+   SELECT count(*) FROM pg_trigger WHERE tgname NOT LIKE 'RI_%' AND pg_get_triggerdef(oid) ILIKE '%http_request%';
+   ```
+   All counts should be 0. Also check that Dashboard → Edge Functions is empty. Confirm both switches are `false` and no sync or approval is running. Claude records the `fftc-hr` deployment ID.
+1. **Create** (owner): Supabase → Project Settings → **API Keys** → Secret keys → **Create new secret key** (name `fftc-hr-2026-12`). Do **not** rotate the JWT secret.
+2. **Validate before use** (owner, local):
+   ```
+   read -rs HR_SUPABASE_SERVICE_KEY && export HR_SUPABASE_SERVICE_KEY
+   npx tsx scripts/sec-001-key-check.ts --expect accept
+   ```
+   Expected output: `key type: sb_secret`, `accepted (HTTP 200…)`, `PASS`. Record the fingerprint only.
+3. **Configure** (owner, **deployment authorization required**): Railway → `fftc-hr` → Variables → `HR_SUPABASE_SERVICE_KEY` → new value. Review the staged diff: only that variable changes. Deploy. Do not change any other variable. Git autodeploy stays disabled.
+4. **Verify** (Claude + owner):
+   - The new deployment is `SUCCESS`.
+   - The deployed commit is still `f0818c4`.
+   - The live variable's fingerprint equals the step-2 fingerprint. It is computed without printing.
+   - `/health` is OK.
+   - Logs over 15 minutes show no `Invalid API key`, 401 or PGRST errors.
+   - The owner asks one pilot DM question and gets a cited answer.
+5. **Revoke** (owner, only after step 4 passes): Supabase → API Keys → Legacy API keys → **Disable JWT-based API keys**. This disables the legacy `anon` and `service_role` keys together. HR uses neither of them after step 3.
+6. **Confirm revocation:** run `scripts/sec-001-key-check.ts --expect reject` with the old key (from the owner's local env), or confirm that the dashboard shows the legacy keys disabled. Then repeat the step 4 health check.
+7. **Clean up** (owner): replace the key in local env files. The old key in transcripts and the 7 unreachable git blobs becomes harmless once revoked. Purging the blobs stays optional (it would also delete 145 unreachable commits).
 
-No production migration, application deployment, content approval, synchronization, employee access expansion, or BD application change without the applicable authorization. `HR_NOTION_SYNC_ENABLED=false` and `HR_APPROVAL_ACTIONS_ENABLED=false` on `fftc-hr` (verified 2026-12-07).
+**Recovery:**
 
-## 7. Decisions recorded
+| Failure point | Recovery |
+|---------------|----------|
+| Step 2 fails | Delete the new secret key and create another. Nothing is deployed. |
+| Step 4 fails (before revocation) | Set `HR_SUPABASE_SERVICE_KEY` back to the legacy `service_role` value, still shown under Legacy API keys, and redeploy. This needs the same authorization. The old key remains exposed, so retry promptly. |
+| Problem after step 5 | Prefer fixing forward with a new secret key. Re-enabling legacy keys is a single toggle in the same screen, and also restores the exposed key. Use it only if an outage outweighs the exposure. |
+| New key exposed | Delete it in API Keys. Each secret key can be revoked individually. |
+
+## 6. FIND-01 minimum repository protection proposal
+
+**Findings (API, 2026-12-09):**
+- `main` has no branch protection and 0 rulesets.
+- The repo is **public**, on a personal account with a single admin collaborator.
+- `hr-production`: branch policy `main` only, **`can_admins_bypass=true`**, no required reviewers.
+- Actions: default `GITHUB_TOKEN` permission is **write**, and Actions can approve PRs.
+- The repo-level `RAILWAY_TOKEN` secret is unused by any workflow.
+
+**Risk:** the environment trusts whatever workflow file is on `main`. Anything that can push to `main` can change the migration workflow before a dispatch. That includes:
+- the owner's token;
+- an agent session using it;
+- a workflow on any branch holding a write `GITHUB_TOKEN`.
+
+**Proposed minimum.** Every item is owner-applied. Claude will not change repository settings.
+
+| # | Control | Setting | Effect on BD |
+|---|---------|---------|--------------|
+| P1 | Ruleset `protect-main` on `refs/heads/main` | Restrict deletions; block force pushes; require a pull request before merging with **0 required approvals** (a sole maintainer cannot self-approve); **no** required status checks, since CI is red on `main` for pre-existing reasons; bypass list empty | Direct pushes to `main` stop and changes go through a PR merge. Services, CI and Railway are unaffected. |
+| P2 | `hr-production` | Required reviewer = owner; **turn off "Allow administrators to bypass"**; keep branch policy `main` | None. Only the HR migration workflow uses this environment. |
+| P3 | Actions → General | Workflow permissions **Read repository contents**; untick "Allow GitHub Actions to create and approve pull requests" | None: `ci.yml` and `hr-database-verification.yml` only read |
+| P4 | Approved workflow revision | After the PR #20 merge, record the approved `main` SHA and the workflow blob SHA in the roadmap. Before approving any `hr-production` run, the reviewer confirms that the run's commit equals that SHA, or that `git diff <approved> <run-sha> -- .github/workflows/hr-production-migration.yml` is empty. | None |
+
+Optional, not in the minimum: delete the unused `RAILWAY_TOKEN` after confirming nothing external reads it, and pin `actions/checkout` to a SHA.
+
+**Verification before the DB secret is introduced (Claude, read-only):**
+1. `GET environments/hr-production` shows `required_reviewers` = owner and `can_admins_bypass=false`.
+2. `GET rules/branches/main` shows the deletion, non_fast_forward and pull_request rules.
+3. `GET actions/permissions/workflow` shows `read` and `false`.
+4. Gate test: dispatch `dry_run=true` from `main`. The run must show **Waiting for review**, and the owner **rejects** it. This proves the gate with no secret present.
+
+## 7. BD security workstream (separate from the HR release)
+
+| Item | Branch / commit | Tests | Deploy prerequisite |
+|------|-----------------|-------|---------------------|
+| DEF-001 `app_mention` fail-closed | `dev/def-001-app-mention-fail-closed` @ `7872865` | 8 | Set `SLACK_CHANNEL_ID` on `ai-bd-team` in the same change |
+| DEF-002 `message` handler isolation | `dev/def-002-message-channel-isolation` @ `8baef6c` (contains DEF-001) | 14 new + 8. `src/live` 22/22. Full suite has only the 5 known failures. | Same, plus verify that every BD agent bot ID is in `AGENT_SLACK_IDS`, because unknown bots are now ignored |
+
+What DEF-002 gates:
+- bot @mentions, active-thread replies and the "hey team" trigger outside the BD channel;
+- DMs;
+- edit, delete and join subtypes;
+- self-messages and unknown bots.
+
+Rejections log the reason only, never message text. Still unguarded, for a follow-up review: slash commands, reaction listeners and button actions (`src/live/slash-commands.ts`, `feedback-listener.ts`, `button-handlers.ts`). These branches are not merged or deployed as part of the HR release.
+
+## 8. Constraints (unchanged)
+
+No production migration, application deployment, content approval, synchronization, employee access expansion, or BD application change without the applicable authorization.
+
+## 9. Decisions recorded
 
 | Decision | Record |
 |----------|--------|
@@ -102,8 +169,10 @@ No production migration, application deployment, content approval, synchronizati
 | 38-page coverage mandatory; one group per page | § 17 |
 | Page version staging must be complete before the hash advances (RISK-02) | § 18 |
 | Coverage approvals go through the RISK-01 guard; 022 preserves future approvals | § 19 |
+| SEC-001: replace with an individually revocable secret key; never rotate the JWT secret | § 20 |
+| FIND-01: minimum protection = PR-only `main`, no admin bypass, read-only token, revision check | § 21 |
 
-## 8. Key files
+## 10. Key files
 
 | Purpose | Path |
 |---------|------|
@@ -113,5 +182,8 @@ No production migration, application deployment, content approval, synchronizati
 | Coverage manifest / pipeline / approval guard | `src/hr/knowledge/coverage-manifest.ts`, `coverage-pipeline.ts`, `coverage-approval.ts` |
 | Coverage CLI | `scripts/coverage-pipeline.ts` |
 | Acceptance | `scripts/coverage-publication-status.sql`, `scripts/coverage-acceptance-live.ts` |
+| Migration 022 CI stage / permissions test | `.github/workflows/hr-database-verification.yml`, `scripts/022-permissions-test.sql` |
+| SEC-001 key check (read-only) | `scripts/sec-001-key-check.ts` |
+| Owner approval queue | `docs/HR-Owner-Approval-Queue.md` |
 | Verification plan | `docs/C8X-107BT-A-QA3-Database-Verification-Plan.md` |
 | Coverage manifest (doc) | `docs/HR-MVP-Coverage-Manifest.md` |

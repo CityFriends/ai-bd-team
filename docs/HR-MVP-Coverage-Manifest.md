@@ -9,6 +9,8 @@ Machine-readable source: [`src/hr/knowledge/coverage-manifest.ts`](../src/hr/kno
 
 ---
 
+**Owner approval queue (2026-12-09):** [`HR-Owner-Approval-Queue.md`](HR-Owner-Approval-Queue.md). **FIND-05:** the summary total (26 batch / 12 individual) does not match the per-page records (28 / 10). No page has been reclassified. Owner decision pending.
+
 ## 1. Summary
 
 | Group | Pages | Missing chars | Approval mode | Order |
@@ -18,7 +20,7 @@ Machine-readable source: [`src/hr/knowledge/coverage-manifest.ts`](../src/hr/kno
 | BATCH_C — leave policies not covered elsewhere | 2 | 2,615 | batch | 3 |
 | INDIVIDUAL — high-impact | 5 | 55,793 | individual | 4 |
 | SENSITIVE_REVIEW — sensitive flag | 3 | 5,266 | individual | 5 |
-| **Total** | **38** | **98,325** | 26 batch, 12 individual | — |
+| **Total** | **38** | **98,325** | 26 batch, 12 individual (as recorded; per-page rows sum to 28 / 10, see FIND-05) | — |
 
 ### Reconciliation with earlier documents
 

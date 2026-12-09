@@ -650,3 +650,41 @@ The workflow uses `sslmode=verify-full` but installs no root certificate, and li
 5. Every query runs inside `BEGIN READ ONLY`. Baseline snapshot, execution, and post-verification are skipped when `dry_run=true`.
 
 **Migration 021 execution remains separately unauthorized.**
+
+---
+
+## Migration 022 CI Verification and 021 Dry-Run Preconditions (2026-12-09)
+
+### Migration 022 (CI_VERIFIED)
+
+[Run 48385247865](https://github.com/CityFriends/ai-bd-team/actions/runs/48385247865) on `6cf52b8` used a throwaway Postgres with no production credentials. It applied 001–020, then 021 (all existing 021 tests), then 022:
+
+| Stage | Assertion | Result |
+|-------|-----------|--------|
+| 1 | 021 alone: `022-database-test.sql` fails (RISK-01 reproduced) | ✓ |
+| 2 | 022 + injected `SELECT 1/0` in a single transaction: fails; `md5(prosrc)`, ACL, SECURITY DEFINER and search_path byte-identical to 021 | ✓ |
+| 3 | 022 applied: future approval preserved; ACL, SECURITY DEFINER and search_path unchanged | ✓ |
+| 4 | `022-permissions-test.sql`: P1 EXECUTE only for service_role (not anon, authenticated, hr_reader or PUBLIC); P2 SECURITY DEFINER with `search_path=public`; P3 hr_reader keeps retrieval; F1 unauthorized rejected; F2 future survives two approvals; F3 future `valid_from` unchanged; F4 stale hash rejected | ✓ |
+| 5 | Re-apply is idempotent | ✓ |
+| 6 | `022-rollback.sql` restores the exact 021 state; re-apply restores the exact 022 state | ✓ |
+| 7 | 021 integration tests pass with 022 applied | ✓ |
+
+022 SHA256: `6dd7cbefff28f3c738f311adc1c66754a167b733d049cb4893041ed2c998324e`.
+
+**Production 022 execution (when authorized):**
+- Preconditions: 021 is `APPLIED`; both switches are `false`; no sync or approval is running.
+- Before the run: `scripts/022-database-test.sql` is test-only; in production, read `prosrc` instead.
+- Apply 022 in a single transaction.
+- After the run, the verification query in the 022 header returns `risk01_fixed = true`.
+- Rollback: `scripts/022-rollback.sql`.
+
+### 021 dry-run preconditions (all must be true before dispatch)
+
+1. PR #20 is merged and Railway shows no deployment on either service.
+2. FIND-01/02 protection is verified through the API, and a gate-test dispatch waited for review and was rejected (handover § 6).
+3. Only then: the `HR_PRODUCTION_DATABASE_URL` environment secret is added.
+4. `scripts/021-migration-state.sql` returns `PRE_021`.
+5. `HR_NOTION_SYNC_ENABLED=false` and `HR_APPROVAL_ACTIONS_ENABLED=false`.
+6. Approval and approved-chunk baseline refreshed: the counts per state (active, future, expired, revoked) and approved chunks per page, compared with the 2026-12-01 baseline (90 total: 41 active, 1 future, 15 expired, 33 revoked).
+7. Backup: the owner confirms in Supabase → Database → Backups that a daily backup from the last 24 hours exists, or that PITR is enabled, and records its timestamp.
+8. The owner authorizes and dispatches `dry_run=true` from `main`, after confirming that the run's commit equals the approved post-PR-#20 SHA.

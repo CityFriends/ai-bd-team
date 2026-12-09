@@ -520,4 +520,26 @@ Batch approval silently revoked scheduled policy versions, such as the 2027-01-0
 
 ---
 
+## 20. SEC-001 Rotation Uses an Individually Revocable Secret Key (2026-12-09)
+
+**Decision:** replace the exposed legacy JWT `service_role` key with a new Supabase secret API key (`sb_secret_…`). Then disable the legacy JWT keys. Do not rotate the project JWT secret.
+
+**Rationale:**
+- Rotating the JWT secret invalidates every legacy key at once, with no overlap window.
+- A secret key can be created, validated, deployed and checked before the exposed key is revoked, and it can later be revoked on its own.
+- HR code passes the key only to `supabase-js` (2.93.3). It does no JWT parsing and does not use Auth.
+- The rotation redeploy of `fftc-hr` is safe only while `main` app code equals the deployed commit, so the rotation precedes any HR release merge.
+
+## 21. Minimum Repository Protection for the Production Migration Workflow (2026-12-09, FIND-01)
+
+**Decision (proposed, owner applies):**
+- A ruleset on `main` requiring PRs, with 0 approvals and no required checks, and blocking force pushes and deletion.
+- `hr-production` with the owner as required reviewer and admin bypass off.
+- A read-only default `GITHUB_TOKEN`.
+- A reviewer check that each run's commit matches the approved workflow revision.
+
+**Rationale:** the environment secret trusts whatever workflow is on `main`. Requiring PRs closes direct pushes, including pushes by agents and by write-scoped workflow tokens. It does not block a sole maintainer, and it does not make the pre-existing red CI block BD work. The database secret is introduced only after the gate is proven: a dry-run dispatch must wait for review and is then rejected.
+
+---
+
 *Design decisions log last updated: December 2026*
