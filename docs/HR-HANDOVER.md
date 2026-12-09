@@ -35,6 +35,21 @@
 4. GitHub → Settings → Environments → `hr-production` → `HR_PRODUCTION_DATABASE_URL` → **Update** with the same URI.
 5. Re-dispatch: Actions → HR Production Migration 021 → Run workflow → `main`, `dry_run` ✓. Approve the gate only for `f449ba2`. Send Claude the run ID.
 
+### Postgres password reset: dependency check (2026-12-09 23:17 UTC, read-only)
+
+| Source | Uses the `postgres` user password? |
+|--------|-------------------------------------|
+| Railway `fftc-hr` | No. `HR_READER_DATABASE_URL` uses `hr_reader`; `HR_SHADOW_READER_DATABASE_URL` uses `hr_shadow_reader`; the API uses the `sb_secret` key. |
+| Railway `ai-bd-team` | No HR database URL |
+| Railway `caring-beauty` (qori: 3 services × 2 envs, 16–51 vars each) | No reference to the HR project |
+| GitHub | Only `hr-production`/`HR_PRODUCTION_DATABASE_URL`, the secret being fixed. Repo secret: `RAILWAY_TOKEN` only. |
+| Live sessions (`pg_stat_activity`) | `postgres`: 1 session, the `pg_net` background worker. It is internal and does not authenticate with a password. Other sessions: `authenticator` (PostgREST), `pgbouncer` and `supabase_admin` (cron, exporter) are Supabase-managed roles, not affected. `hr_shadow_reader` is this check. |
+| Local `.env` / shell env | No HR postgres-user URL |
+| Repo code | None. `scripts/verify-hr-reader.ts` contains placeholder fixture URLs only. Two untracked local scripts (`retire-inaccessible-roots.ts` reads `HR_DATABASE_URL`; `inspect-hr-rls-security.ts` reads `HR_SUPABASE_DATABASE_URL`) take a URL from the environment at run time. Neither is set anywhere. |
+| Not visible to Claude | Owner-side tools such as DB GUI clients, password managers or saved connections. The owner confirms. |
+
+Conclusion: no application or service depends on the current `postgres` password. A reset affects only manual owner connections.
+
 ## 3. Release candidate
 
 The release is commit `6cf52b8`, `src/` tree `1f64908d`. It contains 021 (approved), 022 + rollback, RISK-02 `stagePageVersion`, the RISK-01 approval guard, the coverage pipeline and the GAP-01 fix. Evidence: the DB CI run, 1,309 passing HR tests, and the same 5 non-HR full-suite failures as `main`. The roadmap § Release Candidate has the full table.
