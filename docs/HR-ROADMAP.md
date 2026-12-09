@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-09
 **Current Workstream:** C8X-107BT-A-QA3 (Version Integrity Fix), with C8X-107BK (full knowledge coverage) prepared in parallel
-**Status:** **READY for the production read-only dry run** (23:11 UTC). Pre-021 baseline recorded; PRE_021; switches `false`; the environment secret is in place. SEC-001 is REMEDIATED — FINAL REVOCATION VERIFICATION PENDING (non-blocking). Next gate: the owner dispatches the dry run and approves the deployment gate for `f449ba2`.
+**Status:** Dry run attempt 1 (run 48428167566) **failed safely** with a database password authentication error. No query ran and nothing changed. TLS and project checks passed. Next gate: the owner corrects `HR_PRODUCTION_DATABASE_URL`, pre-checks it locally, then re-dispatches. SEC-001: REMEDIATED — FINAL REVOCATION VERIFICATION PENDING (non-blocking).
 **Launch target:** 2026-12-15. Full 38-page knowledge coverage is **mandatory MVP scope**.
 **Handover:** [`docs/HR-HANDOVER.md`](HR-HANDOVER.md)
 
@@ -104,6 +104,18 @@ Earlier diagnosis, kept for the record. Likely cause: a new secret key was creat
 | `fftc-hr` | `90f9f811` on `f449ba2`, healthy |
 | Migration state | ✓ PRE_021 (23:11 UTC) |
 | SEC-001 | Final revocation verification still pending. The Management API check returned HTTP 401 (CLI login not authorized for this call). This does not block the dry run. |
+
+### Dry Run Attempt 1: Run 48428167566 (2026-12-09 23:14 UTC): FAILED SAFELY, credential
+
+| Step | Result |
+|------|--------|
+| Dispatch ref, approved commit `91ec6fca`, checksum `f59d6717`, workflow `f449ba2` | ✓ |
+| Supabase root CA install + fingerprint | ✓ |
+| Project reference (username `postgres.vzrlnshdxrupukzhfllf`) | ✓ exact match |
+| Connection | ✗ `FATAL: password authentication failed for user "postgres"` from `aws-1-us-west-2.pooler.supabase.com:5432`. The server returned this **after** the TLS handshake, so verify-full TLS with the pinned CA worked. The step's message "TLS certificate verification failed" is a mislabel: the workflow uses that text for any psql failure. |
+| Preflight / migration | Skipped. **No query ran, no database change.** |
+
+Cause: the password in `HR_PRODUCTION_DATABASE_URL` is wrong. Possible reasons: a `[YOUR-PASSWORD]` placeholder was left in, special characters are not URL-encoded, or the database password is not the current one. Fix: handover § 2. Workflow message cleanup is deferred; it would need a new approved workflow revision.
 
 ### PR #20 Merge Evidence (2026-12-09)
 
@@ -945,6 +957,7 @@ Existing infrastructure supports parallel processing:
 
 | Date | Author | Change |
 |------|--------|--------|
+| 2026-12-09 | Claude Code | Dry run attempt 1 (48428167566) failed at DB password authentication. TLS, project ref and identity checks passed; no queries ran. Secret correction steps recorded. |
 | 2026-12-09 | Claude Code | Pre-021 production baseline recorded (90/41/1/15/33; 57 approved versions; 114/114 chunks; digests `096a9b55…`, `50871038…`; backup 13:13 UTC). Dry-run readiness verified (23:11 UTC). SEC-001 Management API check returned 401, so verification stays pending. |
 | 2026-12-09 | Claude Code | SEC-001 recorded as REMEDIATED — FINAL REVOCATION VERIFICATION PENDING; Management-API legacy-status script and clipboard reject test added; confirmed independent of the 021 dry run |
 | 2026-12-09 | Claude Code | SEC-001 remediated (replacement key live on `90f9f811`/`f449ba2`, app code identical to `f0818c4`; legacy disabled; 0 dependencies). Production read-only checks: PRE_021; approvals baseline 90/41/1/15/33 matches 2026-12-01 (digest `096a9b55…`) |

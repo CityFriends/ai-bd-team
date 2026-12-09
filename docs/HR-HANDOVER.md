@@ -19,11 +19,21 @@
 | SEC-001 | REMEDIATED — FINAL REVOCATION VERIFICATION PENDING. Management API check returned HTTP 401 (inconclusive). Non-blocking. |
 | Release candidate | `6cf52b8` + `b479829` + `0a622ea`. Ready; not merged or deployed. |
 
-## 2. Next owner actions
+## 2. Next owner actions (after dry run attempt 1 failed on the DB password)
 
-1. Actions → **HR Production Migration 021** → Run workflow → branch `main` → `dry_run` ✓ → confirmation empty → Run.
-2. Review deployments → approve **only** if the commit is `f449ba2`.
-3. Send Claude the run ID. Claude returns the results and the 021 execution authorization request.
+1. **Get a working password.** Use the current database password if you know it.
+   - Otherwise: Supabase → project `vzrlnshdxrupukzhfllf` → Project Settings → Database → **Reset database password**. Use a long **letters-and-digits-only** password so it needs no URL encoding.
+   - A reset affects only the `postgres` user. `fftc-hr` uses the API key and the `hr_reader`/shadow roles; BD is a different project.
+2. **Build the URI.** Supabase → **Connect** → **Session pooler**. Copy the URI and replace `[YOUR-PASSWORD]` **including the brackets**.
+   - Expected format: `postgresql://postgres.vzrlnshdxrupukzhfllf:<password>@aws-1-us-west-2.pooler.supabase.com:5432/postgres`, with nothing after `/postgres`.
+3. **Pre-check locally** so no failed run is wasted. The URI is never echoed:
+   ```
+   curl -so /tmp/sb-ca.crt https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt
+   read -rs DBURL && PGSSLROOTCERT=/tmp/sb-ca.crt psql "$DBURL?sslmode=verify-full" -Atc "select current_user, ssl from pg_stat_ssl where pid=pg_backend_pid()"; unset DBURL
+   ```
+   Expected output: `postgres|t`.
+4. GitHub → Settings → Environments → `hr-production` → `HR_PRODUCTION_DATABASE_URL` → **Update** with the same URI.
+5. Re-dispatch: Actions → HR Production Migration 021 → Run workflow → `main`, `dry_run` ✓. Approve the gate only for `f449ba2`. Send Claude the run ID.
 
 ## 3. Release candidate
 
