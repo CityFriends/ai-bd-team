@@ -721,6 +721,75 @@ jobs:
 
           echo "✓ Mid-migration failure rollback test passed"
 
+      - name: Migration 022 - Apply After 021, Permissions, Future Policy, Failure Recovery
+        run: |
+          set -euo pipefail
+          DB_URL="${{ steps.db.outputs.url }}"
+          q() { psql "$DB_URL" -v ON_ERROR_STOP=1 -q "$@"; }
+          state() {
+            psql "$DB_URL" -At -v ON_ERROR_STOP=1 -c "
+              SELECT md5(p.prosrc) || '|' || COALESCE(p.proacl::text, 'default') || '|' || p.prosecdef || '|' || COALESCE(array_to_string(p.proconfig, ','), '')
+              FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+              WHERE n.nspname = 'public' AND p.proname = 'hr_approve_knowledge_page'"
+          }
+          run_022_test() { psql "$DB_URL" -v ON_ERROR_STOP=1 -q -f scripts/022-database-test.sql > /dev/null 2>&1; }
+
+          echo "═══════════════════════════════════════════════════════════════"
+          echo "MIGRATION 022 VERIFICATION (021 → 022)"
+          echo "022 SHA256: $(shasum -a 256 src/hr/migrations/022_preserve_future_approvals.sql | cut -d' ' -f1)"
+          echo "═══════════════════════════════════════════════════════════════"
+
+          # 1. Baseline: 021 applied, RISK-01 defect present
+          q -c "SELECT 1 FROM pg_proc WHERE proname='hr_delete_unapproved_chunks'" | grep -q 1 \
+            || { echo "::error::021 not applied before 022"; exit 1; }
+          if run_022_test; then echo "::error::022 test passed on 021 alone (defect not reproduced)"; exit 1; fi
+          echo "✓ 1. 021 only: RISK-01 defect reproduced"
+          STATE_021="$(state)"
+
+          # 2. Database failure recovery: 022 + injected failure must leave 021 state byte-identical
+          { cat src/hr/migrations/022_preserve_future_approvals.sql; echo "SELECT 1/0;"; } > "$RUNNER_TEMP/022-fail.sql"
+          if psql "$DB_URL" --single-transaction -v ON_ERROR_STOP=1 -q -f "$RUNNER_TEMP/022-fail.sql" > /dev/null 2>&1; then
+            echo "::error::Injected-failure 022 succeeded"; exit 1
+          fi
+          [ "$(state)" = "$STATE_021" ] || { echo "::error::Failed 022 left partial state"; exit 1; }
+          if run_022_test; then echo "::error::Failed 022 changed behavior"; exit 1; fi
+          echo "✓ 2. Injected mid-migration failure: rolled back, 021 definition/ACL unchanged"
+
+          # 3. Apply 022 (production method: single transaction)
+          q --single-transaction -f src/hr/migrations/022_preserve_future_approvals.sql
+          run_022_test || { echo "::error::022 test failed after 022"; exit 1; }
+          echo "✓ 3. 022 applied: future approval preserved"
+          STATE_022="$(state)"
+          [ "${STATE_022#*|}" = "${STATE_021#*|}" ] || { echo "::error::022 changed ACL/SECURITY DEFINER/search_path"; exit 1; }
+          echo "✓    ACL, SECURITY DEFINER and search_path identical to 021"
+
+          # 4. Permissions and future-policy preservation
+          q -f scripts/022-permissions-test.sql 2>&1 | tee migration-022-permissions.txt
+          grep -q "PASS P1-P3" migration-022-permissions.txt && grep -q "PASS F1-F4" migration-022-permissions.txt \
+            || { echo "::error::022 permissions/future-policy test failed"; exit 1; }
+          echo "✓ 4. Permissions and future-policy tests passed"
+
+          # 5. Idempotent re-apply
+          q --single-transaction -f src/hr/migrations/022_preserve_future_approvals.sql
+          [ "$(state)" = "$STATE_022" ] || { echo "::error::022 re-apply not idempotent"; exit 1; }
+          echo "✓ 5. 022 re-apply idempotent"
+
+          # 6. Rollback restores exact 021 definition and ACL; re-apply restores 022
+          q --single-transaction -f scripts/022-rollback.sql
+          [ "$(state)" = "$STATE_021" ] || { echo "::error::022 rollback did not restore 021 exactly"; exit 1; }
+          if run_022_test; then echo "::error::Rollback did not restore 021 behavior"; exit 1; fi
+          q --single-transaction -f src/hr/migrations/022_preserve_future_approvals.sql
+          [ "$(state)" = "$STATE_022" ] || { echo "::error::Re-apply after rollback differs"; exit 1; }
+          q -f scripts/022-permissions-test.sql > /dev/null
+          echo "✓ 6. Rollback restores 021 exactly; re-apply restores 022"
+
+          # 7. 021 integration tests still pass on top of 022
+          psql "$DB_URL" -v ON_ERROR_STOP=1 -f scripts/021-database-integration-test.sql > migration-022-on-021-integration.txt 2>&1 \
+            || { cat migration-022-on-021-integration.txt; echo "::error::021 integration tests fail after 022"; exit 1; }
+          echo "✓ 7. 021 integration tests pass with 022 applied"
+
+          echo "MIGRATION 022 VERIFICATION PASSED" | tee migration-022-results.txt
+
       - name: Generate Test Summary
         if: always()
         run: |
