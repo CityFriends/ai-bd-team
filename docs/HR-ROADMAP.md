@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-09
 **Current Workstream:** C8X-107BT-A-QA3 (Version Integrity Fix), with C8X-107BK (full knowledge coverage) prepared in parallel
-**Status:** SEC-001 **REMEDIATED — FINAL REVOCATION VERIFICATION PENDING** (does not block the 021 dry run). Migration 021 is **PRE_021**; the approvals baseline matches 2026-12-01 exactly. Next gate: the owner adds `HR_PRODUCTION_DATABASE_URL`, runs the chunk baseline, confirms the backup, and dispatches the dry run.
+**Status:** **READY for the production read-only dry run** (23:11 UTC). Pre-021 baseline recorded; PRE_021; switches `false`; the environment secret is in place. SEC-001 is REMEDIATED — FINAL REVOCATION VERIFICATION PENDING (non-blocking). Next gate: the owner dispatches the dry run and approves the deployment gate for `f449ba2`.
 **Launch target:** 2026-12-15. Full 38-page knowledge coverage is **mandatory MVP scope**.
 **Handover:** [`docs/HR-HANDOVER.md`](HR-HANDOVER.md)
 
@@ -17,7 +17,7 @@ Consolidated evidence for the "Final Production Execution and Security Remediati
 | 1 | PR #20 TLS CA | ✓ **MERGED** `f449ba2` (2026-12-09 21:51 UTC). No Railway deployment. | § PR #20 Merge Evidence |
 | 2 | Workflow protection (FIND-01/02) | ✓ **CONFIGURED + API-verified**. Gate-test run 48414233078 was rejected by the owner (2026-12-09). The DB secret is not yet introduced. | § FIND-01 Configuration |
 | 3 | SEC-001 rotation | **REMEDIATED — FINAL REVOCATION VERIFICATION PENDING.** The replacement is live and verified; legacy keys are disabled (owner-attested); 0 dependencies. It is independent of the 021 dry run. | § SEC-001 Verification |
-| 4 | Migration 021 dry run | Blocked on items 2 (owner rejection) and 3 | Switches `false` (re-verified 2026-12-09) |
+| 4 | Migration 021 dry run | ✓ **READY** (23:11 UTC). Awaiting owner dispatch and gate approval. | § Dry-Run Readiness |
 | 5 | Release candidate | Baseline `6cf52b8` + FIND-05 classification commit `b479829`. CI_VERIFIED; not merged or deployed. | § Release Candidate |
 | 6 | Coverage queue | ✓ 26 batch / 12 individual; 14 approval decisions. Owner **source review** of the 12 individual pages is done (not approval). Extraction is fail-closed on any omission (`0a622ea`). | [`HR-Owner-Approval-Queue.md`](HR-Owner-Approval-Queue.md) |
 | 7 | INC-001 / DEF-001 / DEF-002 / DEF-003 | Containment maintained; assessment OPEN. DEF-001 and DEF-002 are on separate BD branches. DEF-003 is recorded. | § Incidents, Issue Register |
@@ -52,6 +52,7 @@ The owner reported both Supabase keys rotated and the dependency SQL executed. V
 
 **Final revocation verification: alternatives (2026-12-09)**
 
+0. *Result 2026-12-09 ~23:00 UTC:* the owner ran `sec-001-legacy-status.sh`, which returned **HTTP 401**: the CLI login is not authorized for this Management API call, so the result is inconclusive. Remaining options: run `supabase login` again (or use a short-lived personal access token in `SUPABASE_ACCESS_TOKEN`) and re-run, or use option 2.
 1. **Preferred, no exposed-key handling:** `bash scripts/sec-001-legacy-status.sh` (owner). It is a read-only Supabase Management API GET of `/v1/projects/vzrlnshdxrupukzhfllf/api-keys/legacy`. It authenticates with the owner's existing Supabase CLI login (keychain) and prints only `legacy_api_keys_enabled` plus PASS/FAIL. Claude's attempt to run this check was blocked by the session's permission policy (keychain credential access), so the owner runs it.
 2. **Definitive key test, no typing:** copy the legacy `service_role` key in the dashboard, then run `HR_SUPABASE_URL=https://vzrlnshdxrupukzhfllf.supabase.co npx tsx scripts/sec-001-key-check.ts --expect reject --clipboard`. The key is read from the clipboard and trimmed, never echoed. Format errors now report the length only. Clear the clipboard afterwards.
 3. The credential-free gateway probe is **not** usable: it returns the same 401 before and after the disable.
@@ -72,6 +73,37 @@ Earlier diagnosis, kept for the record. Likely cause: a new secret key was creat
 | Approved migration identity | ✓ Unchanged: `91ec6fca…e0f08e8`, SHA256 `f59d6717…f72c` (re-hashed from the approved commit 2026-12-09) |
 | CI | ✗ `format-check` (Prettier, 164 files) and `build (20.x)` (ESLint errors in BD files). These are **identical** to `main` run 47927869817. The diff touches no linted or formatted source. Same narrowly scoped exception as PR #19. |
 | Railway | Autodeploy owner-confirmed disabled on both services (2026-12-07). Pre-merge baseline: `fftc-hr` `bea1f741` (`f0818c4`), `ai-bd-team` `9c137ded` (`a9148bd`). The app code on `main` and on the PR #20 head is identical to the deployed `f0818c4`: the only diff is the workflow file. |
+
+### Pre-021 Production Baseline (recorded 2026-12-09)
+
+| Metric | Value | Source |
+|--------|-------|--------|
+| Migration state | **PRE_021**. `retrieve_md5 f17791fbdb45ec7943d97b8a8bff39f8`, `approve_md5 78103280f5af6014ff2d220f1c1b3460` | Claude, `hr_shadow_reader`, verify-full TLS, 22:38 and 23:11 UTC |
+| Policy date | 2026-12-09 | Owner, SQL editor |
+| Approvals | total **90**: active **41**, future **1**, expired **15**, revoked **33** | Owner; independently matched by Claude (22:38 UTC) |
+| Pages with an active approval | **41** | Owner and Claude |
+| Approvals digest | `096a9b558bba273ae80382cf49434376` | Owner = Claude (identical) |
+| Approved versions with chunks | **57** (= 41 + 1 + 15 non-revoked approvals) | Owner |
+| Approved chunks / total chunks | **114 / 114** | Owner |
+| Approved-chunks digest | `5087103808cc2dc3498f73e1585c528e` | Owner |
+| Backup | Latest completed backup 2026-12-09 13:13 UTC, within 24 h. PITR status was not reported. | Owner |
+| vs 2026-12-01 | Approval counts identical (90/41/1/15/33) | — |
+
+**Post-021 acceptance:** after execution, re-running `scripts/021-production-baseline.sql` must reproduce every value above, including both digests. Migration 021 changes function definitions only, not data.
+
+### Dry-Run Readiness (2026-12-09 23:11 UTC): READY
+
+| Check | Result |
+|-------|--------|
+| `HR_PRODUCTION_DATABASE_URL` | ✓ Environment secret on `hr-production` (added 23:09:47 UTC). The repo has only `RAILWAY_TOKEN`; the DB URL is not at repository level. |
+| `hr-production` protection | ✓ Required reviewer CityFriends; `can_admins_bypass=false`; `main` only |
+| `main` ruleset | ✓ deletion, non_fast_forward, pull_request |
+| Workflow revision | ✓ `main` = `f449ba2`, workflow blob `6df22da`, as approved |
+| Prior runs | Gate test 48414233078 was rejected (`failure`). No run is in progress. |
+| Switches | ✓ `HR_NOTION_SYNC_ENABLED=false`, `HR_APPROVAL_ACTIONS_ENABLED=false` (23:11 UTC) |
+| `fftc-hr` | `90f9f811` on `f449ba2`, healthy |
+| Migration state | ✓ PRE_021 (23:11 UTC) |
+| SEC-001 | Final revocation verification still pending. The Management API check returned HTTP 401 (CLI login not authorized for this call). This does not block the dry run. |
 
 ### PR #20 Merge Evidence (2026-12-09)
 
@@ -913,6 +945,7 @@ Existing infrastructure supports parallel processing:
 
 | Date | Author | Change |
 |------|--------|--------|
+| 2026-12-09 | Claude Code | Pre-021 production baseline recorded (90/41/1/15/33; 57 approved versions; 114/114 chunks; digests `096a9b55…`, `50871038…`; backup 13:13 UTC). Dry-run readiness verified (23:11 UTC). SEC-001 Management API check returned 401, so verification stays pending. |
 | 2026-12-09 | Claude Code | SEC-001 recorded as REMEDIATED — FINAL REVOCATION VERIFICATION PENDING; Management-API legacy-status script and clipboard reject test added; confirmed independent of the 021 dry run |
 | 2026-12-09 | Claude Code | SEC-001 remediated (replacement key live on `90f9f811`/`f449ba2`, app code identical to `f0818c4`; legacy disabled; 0 dependencies). Production read-only checks: PRE_021; approvals baseline 90/41/1/15/33 matches 2026-12-01 (digest `096a9b55…`) |
 | 2026-12-09 | Claude Code | SEC-001 verification FAILED (exposed key still live and accepted); gate test rejected by owner; owner source review of the 12 individual pages recorded (not approval); extraction completeness made fail-closed (`0a622ea`); production baseline SQL added; dry-run owner steps finalized |

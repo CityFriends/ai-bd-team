@@ -7,21 +7,23 @@
 
 ---
 
-## 1. State (2026-12-09 22:40 UTC)
+## 1. State (2026-12-09 23:11 UTC): READY FOR DRY RUN
 
 | Item | Status |
 |------|--------|
-| SEC-001 | **REMEDIATED — FINAL REVOCATION VERIFICATION PENDING.** Replacement `sb_secret` key live and accepted; `fftc-hr` healthy (DB and Slack connected); legacy keys disabled (owner-attested); 0 dependencies. To close it, the owner runs `bash scripts/sec-001-legacy-status.sh` (preferred) or the `--clipboard` reject test (roadmap § SEC-001 Verification). **It does not block the 021 dry run.** |
-| Migration 021 | **PRE_021** (read-only, `hr_shadow_reader`, verify-full TLS, 22:38 UTC) |
-| Approvals baseline | 90 total: 41 active, 1 future, 15 expired, 33 revoked. 41 pages with an active approval. Digest `096a9b558bba273ae80382cf49434376`. **Matches 2026-12-01 exactly.** |
-| Approved-chunk baseline | Pending. `hr_shadow_reader` has no SELECT on `hr_knowledge_chunks`, so the owner runs it in the SQL editor. |
-| Switches | Both `false` |
-| `hr-production` | Protected (required reviewer, no admin bypass, `main` only). 0 secrets. |
+| Migration 021 | **PRE_021** (23:11 UTC). **Ready for the read-only dry run.** |
+| Pre-021 baseline | Approvals 90/41/1/15/33; 41 pages active; 57 approved versions; 114/114 approved chunks. Approvals digest `096a9b558bba273ae80382cf49434376`; approved-chunks digest `5087103808cc2dc3498f73e1585c528e`. The same query after 021 must match exactly. |
+| Backup | 2026-12-09 13:13 UTC (PITR status not reported) |
+| `hr-production` | Secret `HR_PRODUCTION_DATABASE_URL` present (env-scoped); required reviewer CityFriends; no admin bypass; `main` only |
+| Switches | Both `false` (23:11 UTC) |
+| SEC-001 | REMEDIATED — FINAL REVOCATION VERIFICATION PENDING. Management API check returned HTTP 401 (inconclusive). Non-blocking. |
 | Release candidate | `6cf52b8` + `b479829` + `0a622ea`. Ready; not merged or deployed. |
 
 ## 2. Next owner actions
 
-See verification plan § Dry-Run Owner Steps (consolidated 2026-12-09 22:40).
+1. Actions → **HR Production Migration 021** → Run workflow → branch `main` → `dry_run` ✓ → confirmation empty → Run.
+2. Review deployments → approve **only** if the commit is `f449ba2`.
+3. Send Claude the run ID. Claude returns the results and the 021 execution authorization request.
 
 ## 3. Release candidate
 
