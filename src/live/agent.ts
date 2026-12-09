@@ -1,7 +1,7 @@
 // Live conversational agent base class
 
 import { App, LogLevel } from '@slack/bolt';
-import { shouldProcessMention } from './mention-guard.js';
+import { shouldProcessMention, shouldProcessChannelMessage } from './mention-guard.js';
 import { getAnthropic, MODEL_HAIKU } from '../integrations/claude.js';
 import { isDailyBudgetExceeded } from '../lib/cost-tracker.js';
 import {
@@ -397,6 +397,22 @@ export abstract class LiveAgent {
     this.app.event('message', async ({ event }) => {
       const msg = event as any;
       const messageId = msg.ts;
+
+      // DEF-002: fail-closed channel isolation (before logging, dedupe, and every
+      // response path: bot cross-talk mentions, active threads, team triggers,
+      // proactive replies). Rejects DMs and all channels other than SLACK_CHANNEL_ID.
+      const guard = shouldProcessChannelMessage(msg, this.channelId, {
+        selfUserId: this.slackUserId,
+        knownAgentUserIds: Object.keys(AGENT_SLACK_IDS),
+      });
+      if (!guard.ok) {
+        if (guard.reason !== 'self_message') {
+          console.log(
+            `${this.displayName}: Ignoring message (${guard.reason}) channel=${msg.channel}`
+          );
+        }
+        return;
+      }
 
       // Debug: Log ALL incoming messages to understand what agents receive
       const isFromBot = msg.bot_id || msg.subtype === 'bot_message';
