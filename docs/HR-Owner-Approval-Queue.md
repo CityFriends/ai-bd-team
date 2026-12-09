@@ -1,6 +1,6 @@
 # HR MVP — Owner Approval Queue (C8X-107BK)
 
-**Updated:** 2026-12-09 (FIND-05 resolved)
+**Updated:** 2026-12-09 (owner source review of the 12 individual pages recorded; extraction completeness fail-closed)
 **Status:** PREPARED. No extraction, synchronization, or approval has been executed. Employee access is unchanged.
 **Classification of record:** `src/hr/knowledge/coverage-manifest.ts` (commit `b479829`). It is asserted by `coverage-acceptance.test.ts`, which checks 26 batch / 12 individual, and mirrored in [`HR-MVP-Coverage-Manifest.md`](HR-MVP-Coverage-Manifest.md) § 3.
 
@@ -28,11 +28,16 @@ The result is **14 approval decisions**: 2 batch units and 12 individual pages.
 | G1 | Migration 021 `APPLIED` (`scripts/021-migration-state.sql`) | PRE_021 |
 | G2 | Migration 022 applied, **or** each approval goes through the RISK-01 preflight and tripwire | 022 CI-verified, not applied |
 | G3 | `HR_NOTION_SYNC_ENABLED=false` and `HR_APPROVAL_ACTIONS_ENABLED=false` during extraction | ✓ both `false` |
-| G4 | SEC-001 rotated (the pipeline uses `HR_SUPABASE_SERVICE_KEY`) | Authorized; owner dashboard steps pending |
+| G4 | SEC-001 rotated (the pipeline uses `HR_SUPABASE_SERVICE_KEY`) | ✗ Verification failed 2026-12-09; completion pending |
 | G5 | Per-group extraction authorization `HR_COVERAGE_EXTRACT_AUTHORIZED=C8X-107BK:<G>` | Pending |
+| G5a | Extraction completeness: the extract report shows no `INCOMPLETE_EXTRACTION` for any page in the group (enforced in code, `0a622ea`) | Enforced at extraction |
 | G6 | Per-group approval authorization `HR_COVERAGE_APPROVAL_AUTHORIZED=C8X-107BK:<G>`, with the review packet's manifest digest | Pending |
 
-## 2. Owner review in Notion: start now (read-only, no gate)
+## 2. Owner source review in Notion
+
+**Status: COMPLETE for all 12 individual pages (owner, 2026-12-09).**
+
+**Source review is not approval.** It records that the owner read the Notion source. Formal approval happens only in step 5 of § 4. It applies to the extracted packet (content hash plus chunk text), is authorized per group, and is recorded immutably in `hr_page_approvals`. Before approving an individual page, the owner confirms two things: the packet matches the source as reviewed, and nothing changed in Notion since then. If the content changed, re-read the changed sections.
 
 The 12 individual pages hold **64,588 of the 98,325** missing characters. Read them in Notion now. Once extraction runs, approval only needs a check that the review packet matches what you read.
 
@@ -51,7 +56,16 @@ The 12 individual pages hold **64,588 of the 98,325** missing characters. Read t
 | 11 | Sick Leave Abuse | 165 | Disciplinary procedure, including nested content. |
 | 12 | Termination of Employment Policy | 161 | Legal implications. |
 
-**Extraction depth:** the tracked extractor (`fetchPageBlocks`) follows nested blocks up to 6 levels (depth 0–5). Deeper content is skipped without an error. For individual pages, compare the packet's character count with Notion. Any shortfall blocks approval of that page.
+**Extraction completeness (`0a622ea`, enforced in code):**
+- Coverage extraction follows nesting to depth 100, far beyond the 6-level routine-sync limit.
+- A page **fails closed** (`INCOMPLETE_EXTRACTION`, never staged) if any of these occur:
+  - a subtree is truncated;
+  - a table's rows cannot be read;
+  - a child database or unsupported block is present;
+  - Notion returns a non-200 response;
+  - the fetcher cannot report completeness.
+- Images, files and embeds have no text. They are listed in the extract report as `NON-TEXT(check in Notion)` so the reviewer can confirm nothing material is lost.
+- Each row of the extract report also shows the deepest level visited (`depth=`).
 
 ## 3. Queue (execution order)
 
@@ -79,7 +93,10 @@ Extraction runs **per group** (5 runs, one per row of § 0). Approval runs **per
 The pipeline enforces every step in code (`scripts/coverage-pipeline.ts`).
 
 1. Run `resolve --group G` (read-only). Every page must resolve to exactly one knowledge page.
-2. Run `extract --group G` as a dry run, then `extract --group G --execute`, under gates G1, G3, G4 and G5. Extraction takes the sync lease. The page hash advances only after the chunk count is verified (RISK-02).
+2. Run `extract --group G` as a dry run, then `extract --group G --execute`, under gates G1, G3, G4 and G5.
+   - The dry run must show no `FAIL`/`INCOMPLETE_EXTRACTION` row (G5a).
+   - Review any `NON-TEXT` entries.
+   - Extraction takes the sync lease. The page hash advances only after the chunk count is verified (RISK-02).
 3. Run `review --group G --out packet.json` (read-only). The packet holds chunk text, the content hash per page, the sensitive-term scan and the manifest digest.
 4. Owner review:
    - Batch units: read every page title, sample sections (BATCH_B: at least one section per page), and confirm the sensitive-term scan is empty.
@@ -95,6 +112,23 @@ The pipeline enforces every step in code (`scripts/coverage-pipeline.ts`).
 
 ## 5. Status tracker
 
-| Unit | Notion read | Extracted | Packet | Reviewed | Approved | Accepted |
-|------|-------------|-----------|--------|----------|----------|----------|
-| U01–U14 | — | — | — | — | — | — |
+"Source read" means the owner read the page in Notion. It is not approval.
+
+| Unit | Page(s) | Source read | Extracted | Packet | Reviewed | Approved | Accepted |
+|------|---------|-------------|-----------|--------|----------|----------|----------|
+| U01 | BATCH_A batch (15) | — | — | — | — | — | — |
+| U02 | Company Policy Template | ✓ 2026-12-09 | — | — | — | — | — |
+| U03 | Sick Leave Abuse | ✓ 2026-12-09 | — | — | — | — | — |
+| U04 | BATCH_B batch (11) | — | — | — | — | — | — |
+| U05 | Military Duty | ✓ 2026-12-09 | — | — | — | — | — |
+| U06 | Unpaid Leave | ✓ 2026-12-09 | — | — | — | — | — |
+| U07 | Hiring at Friends | ✓ 2026-12-09 | — | — | — | — | — |
+| U08 | Parental Leave | ✓ 2026-12-09 | — | — | — | — | — |
+| U09 | Healthcare Benefits | ✓ 2026-12-09 | — | — | — | — | — |
+| U10 | Travel Policy | ✓ 2026-12-09 | — | — | — | — | — |
+| U11 | Compensation Bands & Step Increases | ✓ 2026-12-09 | — | — | — | — | — |
+| U12 | Sexual Harassment Prevention Policy | ✓ 2026-12-09 | — | — | — | — | — |
+| U13 | Performance Tracking | ✓ 2026-12-09 | — | — | — | — | — |
+| U14 | Termination of Employment Policy | ✓ 2026-12-09 | — | — | — | — | — |
+
+**Outstanding owner decision:** Company Policy Template (U02). Approve it, or exclude it from employee retrieval. It is a placeholder template page.

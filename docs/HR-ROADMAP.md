@@ -2,7 +2,7 @@
 
 **Last Updated:** 2026-12-09
 **Current Workstream:** C8X-107BT-A-QA3 (Version Integrity Fix), with C8X-107BK (full knowledge coverage) prepared in parallel
-**Status:** PR #20 MERGED (`f449ba2`), with no Railway deployment. FIND-01 protection is CONFIGURED and verified; the gate test run 48414233078 is awaiting owner rejection. SEC-001 rotation is AUTHORIZED, with owner dashboard steps pending. FIND-05 is resolved (26/12). Migration 021 is PRE_021. Next owner gate: reject the gate-test run, then rotate SEC-001 (handover § 5).
+**Status:** **SEC-001 verification FAILED (2026-12-09 22:12 UTC).** The exposed legacy key is still live in `fftc-hr` and is still accepted by Supabase. PR #20 is merged; FIND-01 is configured and the gate test was rejected by the owner. Owner source review of the 12 individual pages is complete (this is not approval). Extraction completeness is fail-closed (`0a622ea`). Migration 021 is PRE_021. Next gate: finish SEC-001 (handover § 5).
 **Launch target:** 2026-12-15. Full 38-page knowledge coverage is **mandatory MVP scope**.
 **Handover:** [`docs/HR-HANDOVER.md`](HR-HANDOVER.md)
 
@@ -15,12 +15,28 @@ Consolidated evidence for the "Final Production Execution and Security Remediati
 | # | Item | Status | Evidence |
 |---|------|--------|----------|
 | 1 | PR #20 TLS CA | ✓ **MERGED** `f449ba2` (2026-12-09 21:51 UTC). No Railway deployment. | § PR #20 Merge Evidence |
-| 2 | Workflow protection (FIND-01/02) | ✓ **CONFIGURED + API-verified**. The gate test is waiting for review; the owner must **reject** it. The DB secret is **not** introduced. | § FIND-01 Configuration |
-| 3 | SEC-001 rotation | **AUTHORIZED**. Step 0 SQL ready (`scripts/sec-001-dependency-check.sql`). Owner dashboard steps pending. | [Handover § 5](HR-HANDOVER.md#5-sec-001-coordinated-rotation-procedure) |
+| 2 | Workflow protection (FIND-01/02) | ✓ **CONFIGURED + API-verified**. Gate-test run 48414233078 was rejected by the owner (2026-12-09). The DB secret is not yet introduced. | § FIND-01 Configuration |
+| 3 | SEC-001 rotation | ✗ **VERIFICATION FAILED.** The exposed key is still deployed and still accepted. | § SEC-001 Verification |
 | 4 | Migration 021 dry run | Blocked on items 2 (owner rejection) and 3 | Switches `false` (re-verified 2026-12-09) |
 | 5 | Release candidate | Baseline `6cf52b8` + FIND-05 classification commit `b479829`. CI_VERIFIED; not merged or deployed. | § Release Candidate |
-| 6 | Coverage queue | ✓ 26 batch / 12 individual; 14 approval decisions | [`HR-Owner-Approval-Queue.md`](HR-Owner-Approval-Queue.md) |
+| 6 | Coverage queue | ✓ 26 batch / 12 individual; 14 approval decisions. Owner **source review** of the 12 individual pages is done (not approval). Extraction is fail-closed on any omission (`0a622ea`). | [`HR-Owner-Approval-Queue.md`](HR-Owner-Approval-Queue.md) |
 | 7 | INC-001 / DEF-001 / DEF-002 / DEF-003 | Containment maintained; assessment OPEN. DEF-001 and DEF-002 are on separate BD branches. DEF-003 is recorded. | § Incidents, Issue Register |
+
+### SEC-001 Verification (2026-12-09 22:12 UTC): FAILED
+
+The owner reported both Supabase keys rotated and the dependency SQL executed. Verification shows the rotation **has not reached `fftc-hr`, and the exposed key is not revoked**:
+
+| Check | Result |
+|-------|--------|
+| `fftc-hr` `HR_SUPABASE_SERVICE_KEY` | ✗ Type **legacy JWT**, fingerprint `sha256:45efb44a6d36` = **the exposed key** (read from Railway, value never printed) |
+| `fftc-hr` deployment | Unchanged: `bea1f741` (`f0818c4`), 2026-11-28. No redeploy happened. |
+| Exposed key accepted by Supabase? | ✗ **Yes.** `scripts/sec-001-key-check.ts` via `railway run -s fftc-hr` returned HTTP 200 on a read-only HEAD count (41 pages). The legacy JWT keys are **not** disabled. |
+| App health | ✓ `GET /health` → 200 (still on the exposed key) |
+| Operational switches | ✓ `HR_NOTION_SYNC_ENABLED=false`, `HR_APPROVAL_ACTIONS_ENABLED=false` |
+| `ai-bd-team` | ✓ Unchanged: `9c137ded` (`a9148bd`). It is not a consumer. |
+| Dependency SQL results | Not yet received from the owner |
+
+Likely cause: a new secret key was created, but the Railway variable was not changed or its staged change was not deployed, and the legacy keys were not disabled. The alternative is a change made in a different Supabase project. Owner steps to finish are in handover § 5, "Completion steps".
 
 ### PR #20 Verification (2026-12-09)
 
@@ -83,6 +99,7 @@ Pre-change settings were snapshotted for rollback before any change was made.
 | Not in release | Untracked local files `src/hr/notion-deep-extract.ts` and 5 untracked tests are excluded. They are unreviewed. |
 | FIND-05 classification | `b479829`: manifest data and acceptance test only (`src/` +14/−2). `src/` tree `6246d436`. HR regression in a clean worktree: 41 files, **1,310 passed**, 18 skipped. `tsc` clean. |
 | Untracked extraction module | **Not required.** `src/hr/notion-deep-extract.ts` (C8X-107BH) is imported only by untracked legacy scripts (`publish-batch-a.ts`, `publish-healthcare-benefits.ts`, `stage-future-pto-v2.ts`). The release pipeline uses the tracked `fetchPageBlocks`, which recurses through toggles, callouts and columns, paginates, and extracts tables as Markdown. The difference: the tracked fetcher stops at nesting depth 5 without an error. That is covered by the owner's character-count check on individual pages (queue § 2). |
+| Extraction completeness | `0a622ea`. `fetchPageBlocks` reports truncated subtrees, failed tables, non-text blocks and the deepest level visited. Non-200 Notion responses now throw. The coverage pipeline requests depth 100 and fails a page closed (`INCOMPLETE_EXTRACTION`, never staged) on any omission. Routine sync is unchanged (depth 5). 12 new tests, including a 12-level nesting extraction. HR regression: 42 files, **1,322 passed**. Full suite: only the 5 known failures. `src/` tree `74c256b2`. |
 | Status | IMPLEMENTATION_COMPLETE + CI_VERIFIED. **Not merged, not applied, not deployed.** |
 
 **Ordering constraint:** do not merge the release to `main` before the SEC-001 rotation is complete. The rotation redeploys `fftc-hr`. As long as `main` app code equals the deployed `f0818c4`, that redeploy cannot ship unreviewed code, whichever commit Railway builds.
@@ -716,7 +733,7 @@ DEF-001 and its fail-closed fix (above) are retained unchanged. Containment is v
 
 | ID | Type | Status | Location |
 |----|------|--------|----------|
-| SEC-001 | Security | Rotation AUTHORIZED 2026-12-09; step 0 SQL ready; owner dashboard steps pending | Handover § 5 |
+| SEC-001 | Security | ✗ Rotation verification FAILED 2026-12-09: exposed key still in `fftc-hr` and still accepted | § SEC-001 Verification |
 | INC-001 | Incident | Contained; confidentiality assessment OPEN | § Incidents |
 | DEF-001 | Defect (BD) | Fix prepared on branch, needs authorization | § Incidents |
 | DEF-002 | Defect (BD) | Fix prepared: `dev/def-002-message-channel-isolation` @ `8baef6c` (14 tests); not merged or deployed | § Incidents |
@@ -872,6 +889,7 @@ Existing infrastructure supports parallel processing:
 
 | Date | Author | Change |
 |------|--------|--------|
+| 2026-12-09 | Claude Code | SEC-001 verification FAILED (exposed key still live and accepted); gate test rejected by owner; owner source review of the 12 individual pages recorded (not approval); extraction completeness made fail-closed (`0a622ea`); production baseline SQL added; dry-run owner steps finalized |
 | 2026-12-09 | Claude Code | PR #20 merged (`f449ba2`), no Railway deployment; FIND-01 protection configured and API-verified, gate test run 48414233078 waiting for review; FIND-05 resolved (26/12, `b479829`); SEC-001 rotation authorized, dependency SQL added; deep-extract module confirmed not required; DEF-003 recorded |
 | 2026-12-09 | Claude Code | PR #20 verified (cert = Supabase published root, fail-closed, identity unchanged, CI failures identical to main); FIND-01 re-verified and extended; SEC-001 coordinated rotation procedure finalized; migration 022 CI stage added (run 48385247865, 7/7); release candidate `6cf52b8`; owner approval queue prepared; FIND-05 (26/12 vs 28/10) recorded; DEF-002 BD branch prepared |
 | 2026-12-07 | Claude Code | PR #19 merged (`acd1b64`, owner-authorized CI exception) with no Railway deployment; `hr-production` restricted to main; PR #20 TLS CA drafted; SEC-001 registered and scripts remediated; GAP-01 fixed; RISK-01/RISK-02 mitigated in application code, migration 022 prepared and locally verified; coverage pipeline built; INC-001 containment verified; DEF-001 fix prepared |

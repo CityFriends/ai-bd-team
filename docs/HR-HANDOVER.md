@@ -1,38 +1,33 @@
 # HR Knowledge System — Project Handover
 
-**Updated:** 2026-12-09 (PR #20 merged; FIND-01 configured; FIND-05 resolved; SEC-001 authorized)
+**Updated:** 2026-12-09 22:30 UTC (SEC-001 verification FAILED; extraction completeness fail-closed; owner source review recorded)
 **Launch target:** 2026-12-15 (employee rollout). Full 38-page knowledge coverage is mandatory MVP scope.
 **Working branch:** `dev/c8x-107bt-a-qa3-version-preservation`
 **Authoritative roadmap:** [`docs/HR-ROADMAP.md`](HR-ROADMAP.md) § Current Execution Status
 
 ---
 
-## 1. State (2026-12-09, end of session)
+## 1. State (2026-12-09 22:30 UTC)
 
 | Item | Status | Evidence |
 |------|--------|----------|
-| PR #20 | ✓ MERGED `f449ba2`; no Railway deployment | Roadmap § PR #20 Merge Evidence |
-| FIND-01/02 protection | ✓ Configured and API-verified. Gate-test run 48414233078 is **waiting for review**. | Roadmap § FIND-01 Configuration |
-| `HR_PRODUCTION_DATABASE_URL` | **Not added** (0 environment secrets) | — |
-| SEC-001 | Authorized; owner dashboard steps pending | § 5 |
+| SEC-001 | ✗ **Verification FAILED.** `fftc-hr` still runs the exposed legacy key (fp `45efb44a6d36`), and Supabase still **accepts** it (HTTP 200). No redeploy has happened. | Roadmap § SEC-001 Verification |
+| PR #20 / FIND-01 | ✓ Merged `f449ba2`. Protection is configured. The owner rejected gate-test run 48414233078. | Roadmap |
+| `HR_PRODUCTION_DATABASE_URL` | Not added | — |
 | Migration 021 | PRE_021, not executed | — |
-| Release candidate | `6cf52b8` + `b479829` (FIND-05). CI_VERIFIED; not merged or deployed. | Roadmap § Release Candidate |
-| Operational switches | Both `false` (re-verified 2026-12-09) | Railway `fftc-hr` |
-| Railway | `fftc-hr` `bea1f741` (`f0818c4`), `ai-bd-team` `9c137ded` (`a9148bd`) | `railway deployment list` |
-| Coverage | 26 batch / 12 individual; 14 approval decisions; Notion review can start now | [`HR-Owner-Approval-Queue.md`](HR-Owner-Approval-Queue.md) |
+| Release candidate | `6cf52b8` + `b479829` (FIND-05) + `0a622ea` (extraction completeness). Not merged or deployed. | Roadmap § Release Candidate |
+| Switches | Both `false` (22:12 UTC) | Railway `fftc-hr` |
+| Railway | `fftc-hr` `bea1f741` (`f0818c4`), `/health` 200. `ai-bd-team` `9c137ded` (`a9148bd`). | — |
+| Coverage | Owner **source review** of the 12 individual pages in Notion is complete (2026-12-09). This is **not** formal approval. | Approval queue § 2 |
 
 ## 2. Next owner gates (in order)
 
 | # | Action | Who |
 |---|--------|-----|
-| 1 | **Reject** gate-test [run 48414233078](https://github.com/CityFriends/ai-bd-team/actions/runs/48414233078) (Review deployments → Reject). Do **not** approve. | Owner |
-| 2 | SEC-001: run `scripts/sec-001-dependency-check.sql`; create the secret key; run `sec-001-key-check.ts --expect accept`; enter the key in Railway `fftc-hr` and deploy; tell Claude. Claude verifies (§ 5 step 4). Then disable the legacy keys; run `--expect reject`. | Owner + Claude |
-| 3 | Add the `HR_PRODUCTION_DATABASE_URL` environment secret. Run `021-migration-state.sql` (expect PRE_021), refresh the baseline, and confirm backup or PITR (verification plan § dry-run preconditions). | Owner |
-| 4 | Authorize and dispatch the 021 dry run from `main`. Approve only a run on `f449ba2`. | Owner |
-| 5 | Authorize 021 execution, then 022, then the release merge and `fftc-hr` deploy | Owner |
-| 6 | Coverage extraction per group, then approvals U01–U14 | Owner |
-
-In parallel, starting now: owner reads the 12 individual pages in Notion (queue § 2).
+| 1 | **Finish SEC-001** with the § 5 completion steps. Send Claude the dependency SQL result rows (counts only). | Owner + Claude |
+| 2 | Dry-run preparation and dispatch (verification plan § Dry-Run Owner Steps) | Owner |
+| 3 | Authorize 021 execution, then 022, then the release merge and `fftc-hr` deploy | Owner |
+| 4 | Coverage extraction per group (fail-closed completeness), then approvals U01–U14 | Owner |
 
 ## 3. Release candidate
 
@@ -113,6 +108,32 @@ The release is commit `6cf52b8`, `src/` tree `1f64908d`. It contains 021 (approv
 5. **Revoke** (owner, only after step 4 passes): Supabase → API Keys → Legacy API keys → **Disable JWT-based API keys**. This disables the legacy `anon` and `service_role` keys together. HR uses neither of them after step 3.
 6. **Confirm revocation:** run `scripts/sec-001-key-check.ts --expect reject` with the old key (from the owner's local env), or confirm that the dashboard shows the legacy keys disabled. Then repeat the step 4 health check.
 7. **Clean up** (owner): replace the key in local env files. The old key in transcripts and the 7 unreachable git blobs becomes harmless once revoked. Purging the blobs stays optional (it would also delete 145 unreachable commits).
+
+**Completion steps (2026-12-09, after the failed verification):**
+
+1. Supabase → confirm the URL shows project **`vzrlnshdxrupukzhfllf`** → Project Settings → **API Keys** → **Secret keys**. Confirm a new secret key exists. If it doesn't, create one (`fftc-hr-2026-12`).
+2. Validate it locally. The key is never echoed:
+   ```
+   export HR_SUPABASE_URL=https://vzrlnshdxrupukzhfllf.supabase.co
+   read -rs HR_SUPABASE_SERVICE_KEY && export HR_SUPABASE_SERVICE_KEY
+   npx tsx scripts/sec-001-key-check.ts --expect accept     # expect: key type sb_secret … PASS
+   unset HR_SUPABASE_SERVICE_KEY
+   ```
+3. Railway → project → service **`fftc-hr`** → **Variables** → `HR_SUPABASE_SERVICE_KEY` → paste the new key → save.
+   - Railway stages the change. A banner shows **"Apply 1 change"** / **Deploy**. Confirm that it lists **only** this variable, then click **Deploy**.
+   - Wait until the new deployment is **Active**.
+   - If no banner appeared, the value was not changed.
+4. Tell Claude. Claude verifies:
+   - the variable is type `sb_secret` and its fingerprint is not `45efb44a6d36`;
+   - the new deployment is SUCCESS on commit `f0818c4`;
+   - `/health` returns 200;
+   - logs show no auth errors;
+   - the live key is accepted (`railway run … --expect accept`).
+5. Only after step 4 passes: Supabase → API Keys → **Legacy API keys** → **Disable JWT-based API keys** → confirm.
+6. Confirm revocation:
+   - **Owner (definitive):** using the exposed key from the Legacy tab or your old local env, run `npx tsx scripts/sec-001-key-check.ts --expect reject`. Expected: `rejected` … `PASS`.
+   - **Claude (credential-free):** a forged legacy-format key currently returns `401 "Invalid API key"` (baseline recorded 22:1x UTC). After the disable, the message must change to the legacy-disabled error.
+   - **Claude:** `fftc-hr` `/health` returns 200 again, and the live key is still accepted.
 
 **Recovery:**
 
