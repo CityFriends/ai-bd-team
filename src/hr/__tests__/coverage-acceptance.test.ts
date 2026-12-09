@@ -87,6 +87,16 @@ describe('Coverage manifest integrity (C8X-107BK)', () => {
     expect(count).toBe(EXPECTED_TOTALS.byGroup[group]);
   });
 
+  it('has 26 batch-review and 12 individual-review pages (FIND-05, owner 2026-12-09)', () => {
+    const batch = COVERAGE_MANIFEST.filter((p) => p.approvalMode === 'batch');
+    const individual = COVERAGE_MANIFEST.filter((p) => p.approvalMode === 'individual');
+    expect(batch).toHaveLength(26);
+    expect(individual).toHaveLength(12);
+    for (const title of ['Military Duty', 'Unpaid Leave']) {
+      expect(COVERAGE_MANIFEST.find((p) => p.title === title)?.approvalMode).toBe('individual');
+    }
+  });
+
   it('requires individual approval for every sensitive page', () => {
     const violations = COVERAGE_MANIFEST.filter(
       (p) => p.sensitivity === 'sensitive' && p.approvalMode !== 'individual'

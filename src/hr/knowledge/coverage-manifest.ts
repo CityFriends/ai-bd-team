@@ -362,13 +362,15 @@ export const COVERAGE_MANIFEST: readonly CoveragePage[] = [
   },
 
   // ── BATCH_C: Leave policies not covered by Batch A or individual review ──
+  // FIND-05 (owner decision 2026-12-09): both pages are approved individually
+  // (eligibility rules), giving 26 batch / 12 individual across the manifest.
   {
     title: 'Military Duty',
     tier: 2,
     missingChars: 1400,
     sensitivity: 'routine',
     group: 'BATCH_C',
-    approvalMode: 'batch',
+    approvalMode: 'individual',
     workstream: 'C8X-107BK',
     acceptanceQuestions: ['What is the military duty leave policy?'],
   },
@@ -378,7 +380,7 @@ export const COVERAGE_MANIFEST: readonly CoveragePage[] = [
     missingChars: 1215,
     sensitivity: 'routine',
     group: 'BATCH_C',
-    approvalMode: 'batch',
+    approvalMode: 'individual',
     workstream: 'C8X-107BK',
     acceptanceQuestions: ['Can I take unpaid leave?'],
   },
